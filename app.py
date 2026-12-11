@@ -1519,7 +1519,8 @@ def sheet_agent() -> None:
     ui.show(ui.tiles([
         {"label": "Flagged readings", "value": f"{int(any_flag.sum()):,}", "sub": "from the four steps"},
         {"label": "Episodes", "value": f"{summ.get('episodes', 0):,}",
-         "sub": "flags less than an hour apart, per sensor"},
+         "sub": ("flags less than an hour apart, per piece of equipment" if ctx.topology
+                 else "flags less than an hour apart, per sensor")},
         {"label": "Need review", "value": f"{summ.get('needs_review', 0):,}",
          "sub": "after the triage rules"},
         {"label": "In review queue", "value": f"{len(ss['agent_queue']):,}",
@@ -1536,12 +1537,17 @@ def sheet_agent() -> None:
             for c, (label, prompt) in zip(cols, AGENT_PROMPTS):
                 c.button(label, on_click=_ask_agent, args=(prompt,), width="stretch",
                          key=f"agent_q_{label}")
+            # An example question taken from this data: the first priority-1 episode
+            example = next((e for _, e in eps[eps["priority"] == 1].iterrows()), None) \
+                if len(eps) else None
+            ex_name = None
+            if example is not None:
+                ex_name = (example["equipment"] if ctx.topology and "equipment" in example.index
+                           else example["sensor_id"])
+            ex_question = (f"Why is {ex_name} flagged on {example['start']:%b %d}?" if ex_name
+                           else "Why is a sensor flagged on a given day?")
             if not ss["agent_chat"]:
-                example = next((e for _, e in eps[eps["priority"] == 1].iterrows()), None) \
-                    if len(eps) else None
-                hint = (f"For example: *Why is {example['sensor_id']} flagged on "
-                        f"{example['start']:%b %d}?*" if example is not None else
-                        "For example: *Why is a sensor flagged on a given day?*")
+                hint = f"For example: *{ex_question}*"
                 ui.show(ui.note(f"Start with **Triage all flags**, or type a question. {hint}",
                                 label="Start"))
             for m in ss["agent_chat"]:
@@ -1554,7 +1560,7 @@ def sheet_agent() -> None:
                         st.caption("Stopped by an input guardrail before the model was called.")
             with st.form("agent_form", clear_on_submit=True, border=False):
                 c_in, c_go = st.columns([6, 1], vertical_alignment="bottom")
-                typed = c_in.text_input("Your question", placeholder="Why is ZAT-B1-01 flagged on Oct 22?",
+                typed = c_in.text_input("Your question", placeholder=ex_question,
                                         label_visibility="collapsed")
                 if c_go.form_submit_button("Ask", width="stretch") and typed.strip():
                     ss["agent_prompt"] = typed.strip()

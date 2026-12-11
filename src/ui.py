@@ -110,6 +110,9 @@ REVISIONS = (
     ("E", "Nov 18, 2026", "Overview and Comparison sheets removed; four sheets, 01 to 04."),
     ("F", "Dec 10, 2026", "Sheet 05: review agent (episodes, triage rules, review queue, "
                           "approvals), built on OpenAI's practical guide to agents."),
+    ("G", "Dec 11, 2026", "HVAC system simulation (plant to zones, 78 points) as the default sample; "
+                          "commands kept as context; equipment checks and root-cause linking in the "
+                          "agent's triage; system model view."),
 )
 REV = REVISIONS[-1][0]
 

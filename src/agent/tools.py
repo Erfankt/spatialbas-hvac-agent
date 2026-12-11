@@ -78,18 +78,20 @@ class Context:
     counts: dict = field(default_factory=dict)
     review_queue: list[dict] = field(default_factory=list)
     dismissed: dict[str, str] = field(default_factory=dict)
+    topology: dict | None = None
 
     @classmethod
     def from_pipeline(cls, df: pd.DataFrame, counts: dict | None = None,
                       calendar: pd.DataFrame | None = None, use_calendar: bool = True,
-                      review_queue: list | None = None, dismissed: dict | None = None) -> "Context":
+                      review_queue: list | None = None, dismissed: dict | None = None,
+                      topology: dict | None = None) -> "Context":
         vis = triage.visible(df)
         if not use_calendar:
             calendar = pd.DataFrame(columns=["start", "end", "building", "note"])
-        res = triage.build_episodes(vis, calendar)
+        res = triage.build_episodes(vis, calendar, topology)
         return cls(vis, res.episodes, res.calendar, counts or {},
                    review_queue if review_queue is not None else [],
-                   dismissed if dismissed is not None else {})
+                   dismissed if dismissed is not None else {}, topology)
 
     def episode(self, episode_id: str) -> pd.Series:
         hit = self.episodes[self.episodes["episode_id"] == str(episode_id).upper()]
@@ -99,6 +101,8 @@ class Context:
 
 
 def _clean(v):
+    if v is pd.NaT or (isinstance(v, float) and np.isnan(v)):
+        return None
     if isinstance(v, (pd.Timestamp, datetime)):
         return v.strftime("%Y-%m-%d %H:%M")
     if isinstance(v, (np.integer,)):
@@ -121,8 +125,8 @@ def _obj(props: dict, required: list[str] | None = None) -> dict:
     return {"type": "object", "properties": props, "required": required or [], "additionalProperties": False}
 
 
-LIST_COLS = ["episode_id", "sensor_id", "location", "start", "end", "duration_h", "n_flagged",
-             "steps", "category_label", "priority"]
+LIST_COLS = ["episode_id", "equipment", "sensor_id", "points", "location", "start", "end", "duration_h",
+             "n_flagged", "steps", "category_label", "priority", "linked_to"]
 
 
 def make_tools(ctx: Context) -> list[Tool]:
@@ -150,7 +154,11 @@ def make_tools(ctx: Context) -> list[Tool]:
             key = category.lower()
             e = e[e["category"].str.contains(key) | e["category_label"].str.lower().str.contains(key)]
         if sensor_id:
-            e = e[e["sensor_id"].str.upper() == sensor_id.upper()]
+            key = sensor_id.upper()
+            pts = e["points"].fillna(e["sensor_id"]) if "points" in e.columns else e["sensor_id"]
+            eq = e["equipment"] if "equipment" in e.columns else e["sensor_id"]
+            e = e[(e["sensor_id"].str.upper() == key) | (eq.astype(str).str.upper() == key)
+                  | pts.astype(str).str.upper().str.split(", ").map(lambda xs: key in xs)]
         if date:
             day = pd.Timestamp(date).normalize()
             e = e[(e["start"].dt.normalize() <= day) & (e["end"].dt.normalize() >= day)]
@@ -191,6 +199,33 @@ def make_tools(ctx: Context) -> list[Tool]:
     def compare_neighbors(episode_id: str) -> dict:
         """Spatial check: what did the other sensors do during this episode?"""
         r = ctx.episode(episode_id)
+        if ctx.topology and "equipment" in r.index:
+            from .system import System
+            sysm = System.from_data(ctx.df, ctx.topology)
+            eq = r["equipment"]
+            pad = pd.Timedelta("1h")
+            e = ctx.episodes
+            over = e[(e["start"] <= r["end"] + pad) & (e["end"] >= r["start"] - pad) & (e["episode_id"] != r["episode_id"])]
+            rel = {**{p: "feeds it" for p in sysm.parents(eq)}, **{c: "fed by it" for c in sysm.children(eq)},
+                   **{p: "same type, same air handler" for p in sysm.peers(eq)}}
+            rows = [{"equipment": x, "relation": how,
+                     "episodes_at_the_same_time": [f"{o['episode_id']} ({o['category_label']})"
+                                                   for _, o in over[over["equipment"] == x].iterrows()]}
+                    for x, how in sorted(rel.items())]
+            moved = [x["equipment"] for x in rows if x["relation"].startswith("same") and x["episodes_at_the_same_time"]]
+            up = [x["equipment"] for x in rows if x["relation"] == "feeds it" and x["episodes_at_the_same_time"]]
+            hint = []
+            if r.get("linked_to"):
+                hint.append(f"The triage already links this to {r['linked_to']}: fix that first.")
+            if up:
+                hint.append(f"Equipment that feeds it ({', '.join(up)}) also had episodes then: look there first.")
+            if not sysm.peers(eq):
+                hint.append("It has no peers of the same type to compare with.")
+            else:
+                hint.append(f"Peers that moved too: {', '.join(moved)}, so a shared cause is likely." if moved else
+                            "No peer on the same air handler moved with it, so a local cause is more likely.")
+            return {"episode_id": r["episode_id"], "equipment": eq, "window": f"{r['start']:%Y-%m-%d %H:%M} to "
+                    f"{r['end']:%Y-%m-%d %H:%M}", "connected_equipment": rows, "interpretation_hint": " ".join(hint)}
         pad = pd.Timedelta("20min")
         win = ctx.df[ctx.df["timestamp"].between(r["start"] - pad, r["end"] + pad)]
         flags = win[[c for c in triage.FLAG_COLS if c in win.columns]].fillna(False).astype(bool).any(axis=1)
@@ -216,6 +251,19 @@ def make_tools(ctx: Context) -> list[Tool]:
                                         "No neighbor in the same building moved with it. A local cause "
                                         "(this sensor or this zone) is more likely.")}
 
+    def get_equipment(equipment_id: str) -> dict:
+        """What a piece of equipment is, what it serves and what feeds it."""
+        info = (ctx.topology or {}).get("equipment", {})
+        key = next((k for k in info if k.upper() == equipment_id.upper()), None)
+        if key is None:
+            raise ValueError(f"Unknown equipment '{equipment_id}'. Known: {', '.join(info) or 'none (no system model)'}.")
+        e = ctx.episodes[ctx.episodes["equipment"] == key] if "equipment" in ctx.episodes.columns else ctx.episodes.iloc[0:0]
+        pts = sorted(ctx.df.loc[ctx.df.get("extra_equipment", pd.Series(dtype=str)) == key, "sensor_id"].unique()) \
+            if "extra_equipment" in ctx.df.columns else []
+        return {"equipment": key, **info[key], "points": pts,
+                "episodes": int(len(e)), "needing_review": [f"{x['episode_id']} ({x['category_label']})"
+                                                            for _, x in e[e["priority"].notna()].iterrows()]}
+
     def get_calendar() -> dict:
         cal = ctx.calendar
         return {"entries": [_row(r, ["start", "end", "building", "note"]) for _, r in cal.iterrows()],
@@ -233,10 +281,7 @@ def make_tools(ctx: Context) -> list[Tool]:
         return {"steps": METHOD_TEXT}
 
     def get_triage_rules() -> dict:
-        import inspect
-        src = inspect.getsource(triage.classify)
-        rules = [ln.strip("# ").strip() for ln in src.splitlines() if ln.strip().startswith("# R")]
-        return {"rules_in_order": rules, "categories": {k: {"label": v[0], "priority": v[1], "what_to_check": v[2]}
+        return {"rules_in_order": triage.RULES, "categories": {k: {"label": v[0], "priority": v[1], "what_to_check": v[2]}
                                                         for k, v in triage.CATEGORIES.items()},
                 "caveat": "The rules were written and tuned on the synthetic sample. Check them on real data."}
 
@@ -247,7 +292,8 @@ def make_tools(ctx: Context) -> list[Tool]:
             raise ValueError("priority must be 1 (review today), 2 (this week) or 3 (when convenient)")
         if any(q["episode_id"] == r["episode_id"] for q in ctx.review_queue):
             return {"status": "already_in_queue", "episode_id": r["episode_id"]}
-        item = {"episode_id": r["episode_id"], "sensor_id": r["sensor_id"], "location": r["location"],
+        item = {"episode_id": r["episode_id"], "equipment": r.get("equipment", r["sensor_id"]),
+                "sensor_id": r["sensor_id"], "location": r["location"],
                 "start": _clean(r["start"]), "end": _clean(r["end"]), "category": r["category_label"],
                 "priority": priority, "note": note, "work_request": "", "added_by": "agent",
                 "added_at": datetime.now().strftime("%Y-%m-%d %H:%M")}
@@ -277,7 +323,8 @@ def make_tools(ctx: Context) -> list[Tool]:
              "flags per step, episodes per triage category.", _obj({}), get_run_summary, "data", "low", "inform"),
         Tool("list_episodes", "List flagged episodes (groups of flagged readings). Filter by category "
              "(e.g. 'operation', 'drift', 'spike', 'stuck', 'event', 'transition', 'minor', 'unclear'), "
-             "sensor_id, date (YYYY-MM-DD) or needs_review_only.",
+             "sensor_id (a point like 'AHU-1.SAT' or equipment like 'VAV-2-02'), date (YYYY-MM-DD) or "
+             "needs_review_only.",
              _obj({"category": S, "sensor_id": S, "date": S, "needs_review_only": {"type": "boolean"},
                    "limit": I}), list_episodes, "data", "low", "inform"),
         Tool("get_episode", "Full detail of one episode: values, usual value, setpoint, occupancy, "
@@ -290,6 +337,9 @@ def make_tools(ctx: Context) -> list[Tool]:
         Tool("compare_neighbors", "Spatial check for one episode: did the other sensors in the same "
              "building (and the outdoor sensor) move at the same time?",
              _obj({"episode_id": S}, ["episode_id"]), compare_neighbors, "data", "low", "inform"),
+        Tool("get_equipment", "What one piece of equipment is (e.g. 'AHU-1', 'VAV-2-02', 'HW-PLANT'), what it "
+             "serves, what feeds it, its points and its episodes needing review. Only for data with a system model.",
+             _obj({"equipment_id": S}, ["equipment_id"]), get_equipment, "data", "low", "inform"),
         Tool("get_calendar", "The operations calendar (holidays, events, schedule changes, weather).",
              _obj({}), get_calendar, "data", "low", "inform"),
         Tool("explain_method", "Plain-language explanation of a detection step: 'constant window', "

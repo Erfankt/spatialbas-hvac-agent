@@ -1,11 +1,65 @@
 # Data directory
 
+Two bundled samples, both synthetic: **v3, the HVAC system simulation**
+(default in the app) and **v2, the simple temperature sample**.
+
 **No institutional data is stored in this repository.** Per the project
 proposal (§5.5, §11), UTSA BAS/HVAC data may only be used if access is
 authorized, and must never be committed to version control or shared beyond
 its permitted use. Place any authorized dataset here locally; the
 `.gitignore` excludes everything in `data/` except this README and the
 synthetic sample.
+
+## Sample v3: HVAC system simulation (default) — SYNTHETIC
+
+`scripts/simulate_hvac_system.py` (seed 7) simulates an **invented**
+three-floor office, plant to zones. It is a generic design (a VAV reheat
+system with supply-air temperature reset and an economizer, in the spirit of
+ASHRAE Guideline 36), not a model of any real building.
+
+| File | What it is |
+|---|---|
+| `sample/hvac_system_sample.csv.gz` | 209,664 readings · 78 points · 2026-02-23 to 2026-03-22 at 15 min |
+| `sample/hvac_system.json` | the system model: equipment, what each serves and what feeds it |
+| `sample/hvac_system_layout.json` | the building drawn on sheet 03 (fictional) |
+| `sample/hvac_system_faults.json` | the answer key: the eight injected faults |
+
+**Equipment.** A hot-water plant (two boilers, one variable-speed pump), an
+air-cooled chiller with one pump, two air handlers (AHU-1 serves floors 1-2,
+AHU-2 floor 3; economizer, preheat and cooling coils, variable-speed fan) and
+nine VAV boxes with hot-water reheat, plus a weather station.
+
+**Points.** Sensors (temperatures, airflows, pressures, humidity, chiller
+power) and commands (valve, damper, fan-speed, pump-speed and firing-rate
+outputs). The `point_class` column says which; the app scores only sensors and
+keeps commands as context. Setpoints sit in the `setpoint` column of the point
+they control. Extra columns: `equipment`, `sensor_type`, `point_class`,
+`status` (building occupancy), `operating_note` (calendar), and the answer key
+`injected_anomaly`, `anomaly_kind`, `fault_id` (never shown to the agent).
+
+**Physics, kept simple.** Each zone is one thermal mass driven by weather,
+sun, people and supply air; each controller is proportional with limits; the
+plants follow the loads. The parts are connected, so a fault shows up
+downstream: that is what makes this sample "one level up" from the
+temperature-only sample.
+
+**Normal irregular operation:** cold front Mar 3-5, warm spell Mar 11-13,
+floor-3 Saturday event Mar 14, night low-limit runs on cold nights.
+
+**Injected faults (the complete list):**
+
+| ID | Kind | Where | When | Root symptom | Downstream effects |
+|---|---|---|---|---|---|
+| F1 | stuck valve | AHU-1 cooling valve | Mar 11 08:00 to Mar 13 20:00 | valve command 100 %, supply air warm | floors 1-2 rooms warm, boxes at full airflow |
+| F2 | damper failed closed | VAV-2-02 | Feb 25 06:00 to Feb 27 19:00 | damper 100 %, almost no airflow | corner office warm |
+| F3 | lag boiler lockout | BLR-2 | Mar 4 03:00-12:00 | boiler 2 never fires, hot water below setpoint | reheat valves wide open, cold rooms |
+| F4 | zone sensor drift | VAV-3-01 zone temperature | Mar 17 to Mar 21 | +0.1 °F/h | box over-cools, more air than neighbors |
+| F5 | outdoor-air damper stuck open | AHU-2 | Mar 3-5 | mixed air near outdoor temperature | preheat valve wide open |
+| F6 | schedule override | AHU-1 | Sat-Sun Mar 7-8 | fan running all weekend | chiller running, airflow to empty rooms |
+| F7 | spike | chilled-water return temperature | Feb 28 14:15 | one +9.5 °F reading | none |
+| F8 | stuck sensor | AHU-2 return-air temperature | Mar 18 09:00, 24 h | reading frozen | none |
+
+Regenerate with `python scripts/simulate_hvac_system.py`.
 
 ## `sample/building_layout.json` — FICTIONAL building model
 

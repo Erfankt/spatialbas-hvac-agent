@@ -36,6 +36,8 @@ import plotly.graph_objects as go
 
 SAMPLE_LAYOUT_PATH = (Path(__file__).resolve().parent.parent
                       / "data" / "sample" / "building_layout.json")
+SYSTEM_LAYOUT_PATH = (Path(__file__).resolve().parent.parent
+                      / "data" / "sample" / "hvac_system_layout.json")
 
 EXPLODE_GAP = 5.0          # extra lift between floors, so lower floors show
 PLATE = 0.5                # slab thickness
@@ -308,26 +310,40 @@ def building_figure(
                            xanchor="right", yanchor="middle", xshift=-8))
 
     # Sensors: grey when not clickable, colored by flag count when they are.
+    # When a room or unit holds many points (a system model), label the group
+    # once instead of every dot, and draw smaller dots.
+    crowded = len(pos) > 30
+    if crowded:
+        pos = pos.copy()
+        key = pos["building"].astype(str) + "|" + pos["floor"].astype(str) + "|" + pos["zone"].astype(str)
+        mid = pos.groupby(key)["sx"].transform(lambda x: (x - x.median()).abs())
+        first = mid.groupby(key).transform("min") == mid
+        first &= ~first.groupby(key).cumsum().gt(1)
+        pos["label"] = [z if f else "" for z, f in zip(pos["zone"].astype(str), first)]
+    else:
+        pos = pos.assign(label=pos["sensor_id"])
+    dot = 11 if crowded else 17
     avail = set(pos["sensor_id"]) if available is None else set(available)
     off = pos[~pos["sensor_id"].isin(avail)]
     on = pos[pos["sensor_id"].isin(avail)].copy()
     if len(off):
         traces.append(go.Scatter(
-            x=off["sx"], y=off["sy"], mode="markers+text", text=off["sensor_id"],
+            x=off["sx"], y=off["sy"], mode="markers+text", text=off["label"],
             textposition="top center",
             textfont=dict(color=c["muted"], size=10.5, family=mono),
-            marker=dict(size=11, color="#FFFFFF", line=dict(width=1.5, color=c["ref"])),
-            hovertemplate="%{text}<br>not in the current filters<extra></extra>",
+            customdata=off[["sensor_id"]].values,
+            marker=dict(size=dot - 4 if crowded else 11, color="#FFFFFF", line=dict(width=1.5, color=c["ref"])),
+            hovertemplate="%{customdata[0]}<br>not in the current filters<extra></extra>",
             showlegend=False))
     if len(on):
         on["flags"] = [int(flag_counts.get(s, 0)) for s in on["sensor_id"]]
         cmax = max(1, int(on["flags"].max()))
         if plain:
-            marker = dict(size=15, color=c["ink2"], line=dict(width=1.5, color="#FFFFFF"))
+            marker = dict(size=dot - 2, color=c["ink2"], line=dict(width=1.5, color="#FFFFFF"))
             hover = ("<b>%{customdata[0]}</b><br>%{customdata[1]} · floor "
                      "%{customdata[2]} · %{customdata[4]}<extra></extra>")
         else:
-            marker = dict(size=17, color=on["flags"], cmin=0, cmax=cmax,
+            marker = dict(size=dot, color=on["flags"], cmin=0, cmax=cmax,
                           colorscale=scale,
                           line=dict(width=1.5, color=c["ink"]),
                           colorbar=dict(title=dict(text="Flagged<br>readings", side="top",
@@ -339,7 +355,7 @@ def building_figure(
                      "%{customdata[2]} · %{customdata[4]}<br>%{customdata[5]} "
                      "flagged readings<br><i>Click to inspect</i><extra></extra>")
         traces.append(go.Scatter(
-            x=on["sx"], y=on["sy"], mode="markers+text", text=on["sensor_id"],
+            x=on["sx"], y=on["sy"], mode="markers+text", text=on["label"],
             textposition="top center",
             textfont=dict(color=c["ink"], size=11.5, family=mono),
             customdata=on[["sensor_id", "building", "floor", "zone", "place", "flags"]].values,

@@ -26,6 +26,7 @@ from src import layout as layout_mod
 from src import pipeline as pipeline_mod
 from src import seasonal as seasonal_mod
 from src.agent import guardrails as agent_guard
+from src.agent import system as agent_system
 from src.agent import triage as agent_triage
 from src.agent.agents import AUTHORITY_MEANING, build_agent
 from src.agent.runner import Runner as AgentRunner
@@ -115,9 +116,9 @@ def html_frame(markup: str, fallback_height: int = 700) -> None:
 # Cached pipeline
 # ---------------------------------------------------------------------------
 @st.cache_data(show_spinner="Reading dataset…")
-def cached_load(file_bytes: bytes | None, mapping_items: tuple | None):
+def cached_load(file_bytes: bytes | None, mapping_items: tuple | None, sample: str = "system"):
     if file_bytes is None:
-        return data_loader.load_sample()
+        return data_loader.load_system_sample() if sample == "system" else data_loader.load_sample()
     mapping = dict(mapping_items) if mapping_items else None
     return data_loader.load_csv(file_bytes, column_map=mapping)
 
@@ -158,15 +159,23 @@ if (st.get_option("theme.primaryColor") or "").upper() != T["cobalt"]:
                        "project folder (`streamlit run app.py`) so "
                        "`.streamlit/config.toml` is found.")
 ui.show(ui.side_label("Data source"), st.sidebar)
+SYSTEM_SAMPLE = "HVAC system simulation (bundled)"
+SIMPLE_SAMPLE = "Simple temperature sample (bundled)"
 source = st.sidebar.radio(
     "Data source",
-    ["Synthetic sample (bundled)", "Upload CSV"],
+    [SYSTEM_SAMPLE, SIMPLE_SAMPLE, "Upload CSV"],
     label_visibility="collapsed",
 )
-if source != "Upload CSV":
-    st.sidebar.caption("Synthetic readings with planted anomalies, for "
-                       "demonstration only. Not a real building (see "
-                       "data/README.md).")
+SAMPLE_KEY = "system" if source == SYSTEM_SAMPLE else "simple"
+if source == SYSTEM_SAMPLE:
+    st.sidebar.caption("Simulated plant-to-zone HVAC system of an invented "
+                       "three-floor office: boilers, chiller, two air "
+                       "handlers, nine VAV boxes, 78 points, with planted "
+                       "faults. For demonstration only (see data/README.md).")
+elif source == SIMPLE_SAMPLE:
+    st.sidebar.caption("Synthetic temperature readings with planted "
+                       "anomalies, for demonstration only. Not a real "
+                       "building (see data/README.md).")
 
 file_bytes = None
 mapping_items = None
@@ -206,11 +215,11 @@ if source == "Upload CSV":
     mapping_items = tuple(sorted((k, v) for k, v in mapping.items() if v))
 
 if source != "Upload CSV":
-    MAST["data"] = "Sample dataset"
+    MAST["data"] = "HVAC system sample" if source == SYSTEM_SAMPLE else "Sample dataset"
     MAST["synthetic"] = True
 
 try:
-    raw = cached_load(file_bytes, mapping_items)
+    raw = cached_load(file_bytes, mapping_items, SAMPLE_KEY)
 except FileNotFoundError as exc:
     st.error(str(exc))
     halt()
@@ -509,7 +518,7 @@ def sheet_quality() -> None:
                 1, 1, "Where the sensors are",
                 ("Schematic drawn from the building, floor and zone names in "
                  "your data · positions are invented" if schematic else
-                 "A fictional campus drawn for the synthetic sample, not a "
+                 "A fictional building drawn for the synthetic sample, not a "
                  "real BIM model · floors lifted apart so every room shows")))
             st.plotly_chart(
                 layout_mod.building_figure(
@@ -1134,8 +1143,10 @@ def load_building_model():
     else a schematic from the building/floor/zone names, else None."""
     all_ids = raw["sensor_id"].astype(str).unique()
     bim = None
-    if is_sample and layout_mod.SAMPLE_LAYOUT_PATH.exists():
-        bim = layout_mod.load_layout()
+    lay_path = (layout_mod.SYSTEM_LAYOUT_PATH if source == SYSTEM_SAMPLE
+                else layout_mod.SAMPLE_LAYOUT_PATH)
+    if is_sample and lay_path.exists():
+        bim = layout_mod.load_layout(lay_path)
         if not layout_mod.covers(bim, all_ids):
             bim = None
     if bim is None and len(all_ids) <= layout_mod.MAX_AUTO_SENSORS:
@@ -1169,7 +1180,7 @@ def sheet_detection() -> None:
                 3, 1, "Building model",
                 ("Schematic drawn from the building, floor and zone names in "
                  "your data · positions are invented" if schematic else
-                 "A fictional campus drawn for the synthetic sample, not a "
+                 "A fictional building drawn for the synthetic sample, not a "
                  "real BIM model · floors lifted apart so every room shows")))
             bim_fig = layout_mod.building_figure(
                 bim, flag_counts=flags_by_sensor.to_dict(),
@@ -1406,9 +1417,9 @@ AGENT_AUDIT = Path(__file__).parent / "outputs" / "agent_audit_log.jsonl"
 CAL_COLS = ["start", "end", "building", "note"]
 
 
-@st.cache_data(show_spinner="Grouping flags into episodes…")
-def cached_triage(frame: pd.DataFrame, calendar: pd.DataFrame | None):
-    res = agent_triage.build_episodes(frame, calendar)
+@st.cache_data(show_spinner="Grouping flags into episodes and checking the equipment…")
+def cached_triage(frame: pd.DataFrame, calendar: pd.DataFrame | None, topology: dict | None = None):
+    res = agent_triage.build_episodes(frame, calendar, topology)
     return res.episodes, res.calendar
 
 
@@ -1437,8 +1448,9 @@ def _agent_context(ss) -> AgentContext:
         extra["end"] = pd.to_datetime(extra["end"].fillna(extra["start"]))
         extra["building"] = extra["building"].fillna("ALL").replace("", "ALL")
     cal = pd.concat([base, extra[CAL_COLS]], ignore_index=True) if len(extra) else base
-    eps, cal = cached_triage(vis, cal)
-    return AgentContext(vis, eps, cal, result["counts"], ss["agent_queue"], ss["agent_dismissed"])
+    topo = agent_system.load_topology() if source == SYSTEM_SAMPLE else None
+    eps, cal = cached_triage(vis, cal, topo)
+    return AgentContext(vis, eps, cal, result["counts"], ss["agent_queue"], ss["agent_dismissed"], topo)
 
 
 def _agent_model(ss):
@@ -1625,25 +1637,43 @@ def sheet_agent() -> None:
             st.caption("Dismissed (approved by a person): " + "; ".join(
                 f"{k}: {v}" for k, v in ss["agent_dismissed"].items()))
 
+    if ctx.topology:
+        with ui.card("v76"):
+            ui.show(ui.view_title(5, 6, "System model",
+                                  "How the equipment connects: the agent follows these links to tell a "
+                                  "root cause from its downstream effects"))
+            eqs = ctx.topology.get("equipment", {})
+            rows = [{"Equipment": k, "Type": v.get("type", ""), "Description": v.get("name", ""),
+                     "Fed by": ", ".join(f"{x} ({how.replace('_', ' ')})" for how, x in v.get("fed_by", {}).items()),
+                     "Serves": ", ".join(v.get("serves", []))} for k, v in eqs.items()]
+            st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+            ui.show(ui.note("Invented system for the synthetic sample (data/sample/hvac_system.json). For a "
+                            "real building the same links come from its BAS points list or a Brick or "
+                            "Project Haystack model.", label="Source"))
+
     with ui.card("v75"):
         ui.show(ui.view_title(5, 5, "Triage of every episode",
-                              "The written rules R1 to R7 (src/agent/triage.py); a category is a "
+                              "The written triage rules (src/agent/triage.py); a category is a "
                               "hypothesis, not a diagnosis"))
         if eps.empty:
             ui.show(ui.note("No flagged readings with the current settings."))
             return
         labels = [v[0] for v in agent_triage.CATEGORIES.values() if v[0] in set(eps["category_label"])]
         if "agent_cats" not in ss or not set(ss["agent_cats"]) <= set(labels):
-            ss["agent_cats"] = [lab for lab in labels if "probably" not in lab]
+            ss["agent_cats"] = [lab for lab in labels if "probably" not in lab and "elsewhere" not in lab]
         picked = st.multiselect("Categories", labels, key="agent_cats")
         view = eps[eps["category_label"].isin(picked)] if picked else eps
-        st.dataframe(view[["episode_id", "priority", "category_label", "sensor_id", "location", "start",
-                           "end", "duration_h", "n_flagged", "steps", "neighbors_flagged", "calendar",
-                           "rule"]],
+        has_eq = "points" in view.columns and (view["points"] != view["sensor_id"]).any()
+        cols_show = (["episode_id", "priority", "category_label", "equipment", "points", "location", "start",
+                      "end", "duration_h", "n_flagged", "steps", "linked_to", "calendar", "rule"] if has_eq else
+                     ["episode_id", "priority", "category_label", "sensor_id", "location", "start", "end",
+                      "duration_h", "n_flagged", "steps", "neighbors_flagged", "calendar", "rule"])
+        st.dataframe(view[[c for c in cols_show if c in view.columns]],
                      hide_index=True, width="stretch", height=300, column_config={
                          "priority": st.column_config.NumberColumn("P", format="%d", width="small"),
                          "episode_id": "Episode", "sensor_id": "Sensor", "location": "Location",
-                         "steps": "Flagged by", "calendar": "Calendar",
+                         "steps": "Flagged by", "calendar": "Calendar", "equipment": "Equipment",
+                         "points": "Points flagged", "linked_to": "Root cause",
                          "category_label": "Category", "duration_h": st.column_config.NumberColumn(
                              "Hours", format="%.1f"), "n_flagged": "Flagged",
                          "neighbors_flagged": "Neighbors flagged too",
@@ -1656,6 +1686,11 @@ def sheet_agent() -> None:
             row = eps.set_index("episode_id").loc[eid]
             c_open.button("Open on sheet 03", width="stretch", on_click=open_sensor,
                           args=(row["sensor_id"], str(row["start"])))
+        if ctx.topology:
+            n_link = int((eps["category"] == "symptom").sum())
+            ui.show(ui.note(f"**{n_link}** episodes are linked to a root cause on connected equipment (R8) "
+                            "and are hidden by default: pick *Effect of a problem elsewhere* above to see "
+                            "them.", label="Linked"))
         if is_sample:
             ui.show(ui.note("The rules were written while looking at this synthetic sample, so how well "
                             "they sort it is a test of the plumbing, not of real-world performance. "

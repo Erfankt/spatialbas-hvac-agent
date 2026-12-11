@@ -60,6 +60,10 @@ SAMPLE_DATA_PATH = (
     Path(__file__).resolve().parent.parent / "data" / "sample" /
     "synthetic_hvac_sample.csv"
 )
+SYSTEM_DATA_PATH = (
+    Path(__file__).resolve().parent.parent / "data" / "sample" /
+    "hvac_system_sample.csv.gz"
+)
 
 
 def detect_columns(columns: list[str]) -> dict[str, str | None]:
@@ -137,7 +141,7 @@ def load_csv(
     """
     if isinstance(source, bytes):
         source = io.BytesIO(source)
-    raw = pd.read_csv(source)
+    raw = pd.read_csv(source, low_memory=False)
     raw.columns = [str(c).strip() for c in raw.columns]
 
     mapping = dict(column_map) if column_map else detect_columns(list(raw.columns))
@@ -174,6 +178,16 @@ def load_csv(
     # 1-based data row in the source file (header is row 0) for traceability.
     df.insert(0, "source_row", df.index + 1)
     return df.reset_index(drop=True)
+
+
+def load_system_sample() -> pd.DataFrame:
+    """Load the bundled synthetic HVAC system simulation (sample v3)."""
+    if not SYSTEM_DATA_PATH.exists():
+        raise FileNotFoundError(
+            f"System sample not found at {SYSTEM_DATA_PATH}. "
+            "Run scripts/simulate_hvac_system.py to create it."
+        )
+    return load_csv(SYSTEM_DATA_PATH)
 
 
 def load_sample() -> pd.DataFrame:

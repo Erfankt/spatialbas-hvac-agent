@@ -1,10 +1,11 @@
 # Spatially Aware HVAC Anomaly Detection — with a review agent
 
-> **This folder is a copy of `spatialbas_hvac_anomaly` with one addition:
-> sheet 05, a review agent** (`src/agent/`, the `sheet_agent` section of
-> `app.py`, `scripts/agent_evals.py`, `tests/test_agent.py`). The original
-> app is unchanged in its own folder. Everything about the agent is in
-> [Sheet 05: the review agent](#sheet-05-the-review-agent) below.
+> **This version adds two things to `spatialbas_hvac_anomaly`:**
+> **(1) sheet 05, a review agent** (`src/agent/`, the `sheet_agent` section of
+> `app.py`), and **(2) a plant-to-zone HVAC system simulation** as the default
+> sample (`scripts/simulate_hvac_system.py`). See
+> [HVAC system simulation](#hvac-system-simulation-sample-v3) and
+> [Sheet 05: the review agent](#sheet-05-the-review-agent).
 
 An end-to-end application that analyzes historical HVAC/BAS sensor
 measurements, identifies unusual operating patterns, and presents traceable
@@ -39,9 +40,9 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
-The app opens with a bundled **synthetic** demonstration dataset
+The app opens with the bundled **synthetic** HVAC system simulation
 (clearly labeled; see `data/README.md` for exactly what was injected into
-it). Switch the sidebar to *Upload CSV* to analyze your own export.
+it). The simpler temperature-only sample is one click away in the sidebar. Switch the sidebar to *Upload CSV* to analyze your own export.
 
 Start it from the project folder, as above: the look of the app comes from
 `.streamlit/config.toml` and the fonts in `static/fonts/`, which Streamlit
@@ -53,6 +54,7 @@ Run the tests with:
 ```bash
 python -m pytest tests/
 python scripts/agent_evals.py      # grades the agent against the injected anomalies
+python scripts/agent_evals.py --sample system
 ```
 
 ## What the dashboard does
@@ -94,6 +96,49 @@ single readings.
    into episodes, checks their context, sorts them with written rules and
    drafts a review queue. See the next section.
 
+## HVAC system simulation (sample v3)
+
+The first sample has only temperatures, each one on its own. A real building
+automation system reports a **connected system**: a hot-water and a
+chilled-water plant feed the air handlers' coils, the air handlers feed VAV
+boxes, and each piece of equipment has sensors (what is measured) and
+commands (what the controller asks for). The default sample is now a
+simulation of such a system, kept small and simple:
+
+| Level | Equipment | Points (examples) |
+|---|---|---|
+| Plants | 2 boilers + pump, chiller + pump | hot/chilled-water supply and return temperatures, loop pressure, firing rates, pump speeds, chiller kW |
+| Air handlers | AHU-1 (floors 1-2), AHU-2 (floor 3) | supply/mixed/return air temperatures, duct static pressure, filter pressure drop, supply airflow, fan speed, cooling/preheat valves, outdoor-air damper |
+| Zones | 9 VAV boxes with hot-water reheat | zone temperature, airflow, damper, reheat valve, discharge air temperature |
+| Site | weather station | outdoor temperature and humidity |
+
+78 points, 28 days at 15-minute intervals, eight injected faults that
+**propagate**: a stuck cooling valve on AHU-1 makes six rooms warm. The
+complete list and the physics are in `data/README.md`. The design is
+generic (VAV reheat with supply-air temperature reset and an economizer, in
+the spirit of ASHRAE Guideline 36) and the building is invented.
+
+What changed in the app for it:
+
+- **Commands are context, not anomalies.** A valve at 0 % all night is
+  normal, so the four steps score only sensors (`point_class`); commands stay
+  visible on the charts and are used by the agent.
+- **Building model.** A fictional three-floor office with the plants in a
+  mechanical room and on the roof; groups of points are labeled by room or unit.
+- **System-aware triage (sheet 05).** Flags are grouped per **equipment**,
+  start-ups and shut-downs of each machine are recognized, and new rules
+  compare a command with its result (damper open but no airflow, valve open
+  but warm supply air, damper command that does not match the mixed air, lag
+  boiler not firing, a box moving much more air than usual while its
+  neighbors do not) or catch an air handler running off schedule. Episodes on
+  connected equipment at the same time are **linked to the root cause**
+  instead of queued, using the system model in `data/sample/hvac_system.json`.
+
+Result: 7,000+ flagged readings → 606 equipment episodes → **22 for review**,
+including all 8 faults with the right category; 126 downstream effects are
+linked to their root cause (`python scripts/agent_evals.py --sample system`).
+The same caveat applies: the rules were written on this sample.
+
 ## Sheet 05: the review agent
 
 ### Why an agent
@@ -112,7 +157,7 @@ The agent does what an analyst would do with this dashboard:
    alone points to that sensor or zone; many together point to a schedule,
    the weather, an event or the air handler. This is where the building
    model's floor and zone identifiers pay off.
-3. **Sorts** every episode with seven written rules (R1–R7 in
+3. **Sorts** every episode with written rules (R1–R7 for the simple sample, plus R0, R8–R10 for the system sample, in
    `src/agent/triage.py`) into a category with a stated reason.
 4. **Drafts the review queue** with priorities and work-request text, for a
    person to check and export. Nothing is sent anywhere.
@@ -343,7 +388,8 @@ spatialbas_hvac_anomaly/
 │   ├── isolation_forest.py    per-stream Isolation Forest
 │   ├── evaluation.py          agreement, episodes, sensitivity, labels
 │   └── agent/                 sheet 05: the review agent
-│       ├── triage.py          episodes, context, spatial check, rules R1–R7
+│       ├── triage.py          episodes, context, spatial check, triage rules
+│       ├── system.py          system model: equipment links, run times, equipment checks
 │       ├── tools.py           the agent's tools (data and action)
 │       ├── agents.py          instructions template, authority levels
 │       ├── guardrails.py      input, tool and output guardrails, approvals
@@ -352,8 +398,9 @@ spatialbas_hvac_anomaly/
 │       └── offline.py         scripted offline model
 ├── scripts/generate_sample_data.py
 ├── scripts/agent_evals.py     grades the agent against the injected anomalies
+├── scripts/simulate_hvac_system.py   builds the HVAC system sample (v3)
 ├── data/                      see data/README.md (no institutional data!)
-├── tests/                     pytest suite (126 tests)
+├── tests/                     pytest suite (132 tests)
 ├── outputs/                   exports land here (git-ignored)
 └── requirements.txt
 ```

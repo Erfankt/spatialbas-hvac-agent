@@ -57,6 +57,30 @@ def run(
     n_estimators: int = 200,
     features: list[str] | tuple[str, ...] | None = None,
 ) -> PipelineResult:
+    # Commands (valve, damper, fan-speed and firing-rate outputs) are what the
+    # controller asked for, not measurements. When the data say which points
+    # are commands, only sensors are scored; commands are kept as context
+    # for the charts and the review agent.
+    context = None
+    if "extra_point_class" in raw.columns:
+        is_cmd = raw["extra_point_class"].astype(str).str.lower().eq("command")
+        if is_cmd.any() and (~is_cmd).any():
+            context, raw = raw[is_cmd].copy(), raw[~is_cmd].copy()
+    res = _run(raw, window, min_periods, z_threshold, seasonal_threshold, harmonics_per_day,
+               contamination, n_estimators, features)
+    if context is not None:
+        ctx = preprocessing.prepare(context).df
+        for col in ("flatline_flag", "seasonal_flag", "baseline_flag", "if_flag", "if_scored"):
+            ctx[col] = False
+        res.df = (pd.concat([res.df, ctx], ignore_index=True)
+                  .sort_values(["sensor_id", "timestamp"]).reset_index(drop=True))
+        res.notes.append(f"{context['sensor_id'].nunique()} command point(s) (valves, dampers, fan and "
+                         "pump speeds, firing rates) are shown as context and not scored.")
+    return res
+
+
+def _run(raw, window, min_periods, z_threshold, seasonal_threshold, harmonics_per_day,
+         contamination, n_estimators, features) -> PipelineResult:
     prep = preprocessing.prepare(raw)
     df = preprocessing.build_features(prep.df, window=window, min_periods=min_periods)
     notes: list[str] = []

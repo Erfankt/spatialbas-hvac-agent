@@ -44,6 +44,8 @@ DOMAIN = {
     "reading", "outdoor", "supply", "false", "alarm", "alarms", "dismiss", "work", "request", "summary",
     "summarize", "explain", "why", "pipeline", "step", "steps", "rule", "rules", "lab", "office",
     "workshop", "studio", "meeting", "weather", "cold", "front", "night", "morning", "check",
+    "plant", "boiler", "boilers", "chiller", "pump", "pumps", "valve", "valves", "coil", "damper", "dampers",
+    "fan", "fans", "airflow", "duct", "static", "filter", "water", "warm", "hot", "wrong", "equipment",
 }
 OVERCLAIM = [
     (r"\b(is|was) (broken|faulty|defective)\b", "may be faulty"),
@@ -76,7 +78,7 @@ def scope_check(text: str) -> tuple[bool, str]:
 
 def relevance_check(text: str) -> tuple[bool, str]:
     words = set(re.findall(r"[a-z]+", text.lower()))
-    if words & DOMAIN or re.search(r"\b(E\d{3}|[A-Z]{3}-[A-Z0-9-]+)\b", text):
+    if words & DOMAIN or re.search(r"\b(E\d{3}|[A-Z]{2,4}-[A-Z0-9-]+)\b", text):
         return True, ""
     if words <= {"hi", "hello", "hey", "thanks", "thank", "you"}:
         return True, ""

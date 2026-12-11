@@ -24,6 +24,7 @@ import pandas as pd
 
 from .models import Decision
 
+ID_RE = r"\b[A-Z]{2,4}-[A-Z0-9]+(?:-[A-Z0-9]+)?(?:\.[A-Za-z0-9-]+)?\b"   # a point (AHU-1.SAT) or equipment (VAV-2-02, HW-PLANT)
 MONTHS = {m: i for i, m in enumerate(
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
 
@@ -88,7 +89,7 @@ class OfflineModel:
             return "method"
         if re.search(r"\brules?\b", t) and "triage" in t and not re.search(r"\b(triage|sort) (the|all|my)", t):
             return "rules"
-        if re.search(r"\bE\d{3}\b", text) or re.search(r"\b[A-Z]{3}-[A-Z0-9]+(-[A-Z0-9]+)?\b", text):
+        if re.search(r"\bE\d{3}\b", text) or re.search(ID_RE, text):
             return "episode"
         if re.search(r"false alarm|probably normal|noise|holiday|explained|ignore|expected", t):
             return "normal"
@@ -135,7 +136,8 @@ class OfflineModel:
     def _triage_answer(self, S, eps, details) -> str:
         summ = S.last("get_run_summary")["episodes"]
         n_all, n_rev = summ.get("episodes", 0), len(eps)
-        normal = {k: v for k, v in summ.get("by_category", {}).items() if "probably normal" in k or "noise" in k}
+        normal = {k: v for k, v in summ.get("by_category", {}).items()
+                  if any(w in k for w in ("probably", "noise", "elsewhere"))}
         intro = [f"The four steps produced {n_all} flagged episodes. The triage rules mark {n_rev} for review; "
                  f"{n_all - n_rev} look like normal operation "
                  f"({'; '.join(f'{v} {k.split(',')[0].lower()}' for k, v in normal.items())})."]
@@ -143,13 +145,19 @@ class OfflineModel:
         for e in eps:
             d = details[e["episode_id"]]
             when = d["start"] if d["start"] == d["end"] else f"{d['start']} to {d['end'][-5:] if d['start'][:10] == d['end'][:10] else d['end']}"
-            lines.append(f"- P{e['priority']} {e['episode_id']} {d['sensor_id']} ({d['location']}), {when}: "
+            who = d.get("equipment") if d.get("points", "") and d.get("equipment") != d["sensor_id"] else d["sensor_id"]
+            lines.append(f"- P{e['priority']} {e['episode_id']} {who} ({d['location']}), {when}: "
                          f"{d['category_label'].lower()}. {_cap(d['rule'].split(': ', 1)[-1])}")
         hints = {r["episode_id"]: r["interpretation_hint"] for r in S.all("compare_neighbors")}
-        alone = [k for k, h in hints.items() if h.startswith("No neighbor")]
+        alone = [k for k, h in hints.items() if "No neighbor" in h or "No peer on" in h]
         if alone:
-            lines.append(f"Spatial check: {', '.join(alone)} moved alone in their building, which points to the "
-                         "sensor or the zone rather than the air handler or schedule.")
+            lines.append(f"Spatial check: {', '.join(alone)} moved alone among their peers, which points to that "
+                         "sensor or piece of equipment rather than a shared cause.")
+        linked = summ.get("by_category", {}).get("Effect of a problem elsewhere, see linked episode", 0)
+        if linked:
+            lines.append(f"{linked} other episodes are linked to these root causes through the air and water "
+                         "path (for example warm rooms downstream of an air handler that cannot cool); they "
+                         "should clear when the root cause is fixed.")
         if self.authority == "workflow":
             q = S.all("add_to_review_queue")
             wr = S.all("draft_work_request")
@@ -172,7 +180,7 @@ class OfflineModel:
             if not S.has("get_run_summary"):
                 return self._call(("get_run_summary", {}))
             year = int(S.last("get_run_summary")["period"][:4])
-            sid = re.search(r"\b[A-Z]{3}-[A-Z0-9]+(?:-[A-Z0-9]+)?\b", text).group()
+            sid = re.search(ID_RE, text).group()
             if not S.has("list_episodes"):
                 args = {"sensor_id": sid, "limit": 50}
                 if _date(text, year):
@@ -201,13 +209,19 @@ class OfflineModel:
         others = (f" {len(S.last('list_episodes')['episodes']) - 1} other episode(s) on this sensor match the "
                   "question; I picked the one ranked highest." if S.has("list_episodes")
                   and len(S.last("list_episodes")["episodes"]) > 1 else "")
-        usual = f", usual value about {d['usual_value']} °F" if d.get("usual_value") is not None else ""
-        sp = f", setpoint {d['setpoint']} °F" if d.get("setpoint") is not None else ""
-        txt = (f"{d['episode_id']}: {d['sensor_id']} in {d['location']}, {d['start']} to {d['end']} "
+        u = {"degF": "°F", "": "°F", None: "°F"}.get(d.get("unit"), d.get("unit"))
+        usual = f", usual value about {d['usual_value']} {u}" if d.get("usual_value") is not None else ""
+        sp = f", setpoint {d['setpoint']} {u}" if d.get("setpoint") is not None else ""
+        pts = d.get("points") or d["sensor_id"]
+        head = (f"{d['equipment']} (points {pts})" if d.get("equipment") and d.get("equipment") != d["sensor_id"]
+                else d["sensor_id"])
+        txt = (f"{d['episode_id']}: {head} in {d['location']}, {d['start']} to {d['end']} "
                f"({d['duration_h']} h, {d['n_flagged']} flagged readings, status {d['status']}). "
-               f"Readings {d['value_min']}-{d['value_max']} °F{usual}{sp}. Flagged by: {d['steps']}. "
+               f"Readings {d['value_min']}-{d['value_max']} {u}{usual}{sp} (on {d['sensor_id']}). Flagged by: {d['steps']}. "
                f"Calendar: {d['calendar'] or 'nothing listed'}. {nb['interpretation_hint']} "
                f"Triage: {d['category_label']} ({d['rule']})")
+        if d.get("linked_to"):
+            txt += f" Root cause to look at first: {d['linked_to']}."
         if self.authority != "inform":
             txt += f" What to check: {d['what_to_check']}"
         return Decision(text=txt + others + " This is a review recommendation, not a diagnosis.")

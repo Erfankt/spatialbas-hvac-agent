@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* Step-by-step explainer player, embedded in the dashboard's "How it works" sheet.
+   Light only, to match the app. Tokens mirror src/ui.py: readings are drawn
+   in ink, and the only colors are the four step colors. Fonts are the ones
+   the app serves from static/fonts (system fonts if they cannot load). */
+@font-face { font-family: "IBM Plex Sans"; font-weight: 400; font-style: normal; font-display: swap;
+  src: url("app/static/fonts/ibm-plex-sans-latin-400-normal.woff2") format("woff2") }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 500; font-style: normal; font-display: swap;
+  src: url("app/static/fonts/ibm-plex-sans-latin-500-normal.woff2") format("woff2") }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 600; font-style: normal; font-display: swap;
+  src: url("app/static/fonts/ibm-plex-sans-latin-600-normal.woff2") format("woff2") }
+:root {
+  --bg: #ffffff; --panel: #f4f6f9; --ink: #0f1b2d; --ink2: #46556a; --muted: #5f6c7d;
+  --grid: #e6eaef; --axis: #b8c2ce; --line: #2b3a4f; --accent-ui: #123a8c; --chip: #ffffff;
+  --zs: #eb6834; --zs-soft: rgba(235,104,52,.16);
+  --se: #c2408f; --se-soft: rgba(194,64,143,.14);
+  --if: #199e70; --if-soft: rgba(25,158,112,.14);
+  --fl: #c98500; --fl-soft: rgba(201,133,0,.16);
+  --window: rgba(70,85,106,.09);
+  --display: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  color-scheme: light;
+}
+[hidden] { display: none !important }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--body); line-height: 1.5 }
+.wrap { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px 14px }
+.cap { min-height: 3.1em; display: flex; flex-direction: column; gap: 2px }
+.cap .step { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums }
+.cap h2 { font-family: var(--display); font-weight: 600; font-size: clamp(17px, 2.6vw, 21px); line-height: 1.25; margin: 0; text-wrap: balance; letter-spacing: -.01em }
+.stage { position: relative; width: 100%; aspect-ratio: 16 / 9; max-height: 470px; background: var(--bg);
+  border: 1px solid var(--axis); border-radius: 4px; overflow: hidden }
+.stage svg { position: absolute; inset: 0; width: 100%; height: 100% }
+.overlay { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; gap: 12px;
+  padding: 5% 8%; background: var(--bg) }
+.overlay .bar { width: 64px; height: 5px; border-radius: 1px; background: var(--accent) }
+.overlay h3 { font-family: var(--display); font-weight: 600; font-size: clamp(20px, 3.8vw, 34px); line-height: 1.14; margin: 0; text-wrap: balance; letter-spacing: -.015em }
+.overlay p { margin: 0; color: var(--ink2); font-size: clamp(13px, 1.9vw, 18px); max-width: 56ch }
+.overlay .hot { color: var(--ink); font-weight: 600 }
+.sub { color: var(--ink2); font-size: 15px; min-height: 3em; margin: 0; font-variant-numeric: tabular-nums; max-width: 95ch }
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+button { font: inherit; font-weight: 500; color: var(--ink); background: var(--chip); border: 1px solid var(--axis);
+  border-radius: 4px; padding: 7px 14px; cursor: pointer; min-height: 38px }
+button:hover:not(:disabled) { border-color: var(--accent-ui) }
+button:disabled { opacity: .4; cursor: default }
+button.primary { background: var(--accent-ui); color: #fff; border-color: var(--accent-ui); min-width: 92px }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent-ui); outline-offset: 2px }
+.scrub { flex: 1 1 200px; min-width: 0; display: flex }
+.scrub input { flex: 1; min-width: 0; accent-color: var(--accent-ui) }
+.opts { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; color: var(--ink2); font-size: 14px }
+.opts label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer }
+.keys { font-size: 13px; color: var(--muted) }
+kbd { font-family: var(--body); font-size: 12px; border: 1px solid var(--axis); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; background: var(--chip) }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="cap" aria-live="polite"><span class="step" id="stepno"></span><h2 id="caption"></h2></div>
+  <div class="stage">
+    <svg id="chart" viewBox="0 0 960 540" role="img"></svg>
+    <div class="overlay" id="titleCard"><div class="bar"></div><h3 id="titleH"></h3><p id="titleP"></p></div>
+    <div class="overlay" id="endCard" hidden><div class="bar"></div><h3 id="endH"></h3><p class="hot" id="endP"></p></div>
+  </div>
+  <p class="sub" id="sub"></p>
+  <div class="controls">
+    <button type="button" id="back" aria-label="Previous step">← Back</button>
+    <button type="button" id="play" class="primary">▶ Play</button>
+    <button type="button" id="next" aria-label="Next step">Next →</button>
+    <div class="scrub"><input type="range" id="scrub" min="0" max="1000" step="1" value="0" aria-label="Position in the animation"></div>
+  </div>
+  <div class="opts">
+    <label><input type="checkbox" id="hold" checked> Pause after each step</label>
+    <span class="keys"><kbd>Space</kbd> play / pause · <kbd>→</kbd> next · <kbd>←</kbd> back</span>
+  </div>
+</div>
+<script>
+const MODE = "__MODE__";
+const D = __DATA__;
+
+// ---- helpers ---------------------------------------------------------------
+const NS = 'http://www.w3.org/2000/svg';
+const svg = document.getElementById('chart');
+const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); (parent || svg).appendChild(e); return e; };
+const txt = (s, attrs, parent) => { const t = el('text', attrs, parent); t.textContent = s; return t; };
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const ease = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
+const pop = (x) => { x = clamp01(x); const s = 1.7, y = x - 1; return 1 + (s + 1) * y * y * y + s * y * y; };
+const lerp = (a, b, p) => a + (b - a) * p;
+const f1 = (n) => Number(n).toFixed(1), f2 = (n) => Number(n).toFixed(2);
+const FONT = '"IBM Plex Sans", system-ui, sans-serif';
+const small = (fill, w) => `fill:${fill};font:${w || 400} 12px ${FONT}`;
+const HALO = ';stroke:var(--bg);stroke-width:4px;paint-order:stroke;stroke-linejoin:round';
+
+const X0 = 72, X1 = 900, Y0 = 470, Y1 = 48;
+function chart(n, ymin, ymax, ticks, yticks, ylabel, title) {
+  const g = el('g', {});
+  const xi = (i) => X0 + (X1 - X0) * i / (n - 1);
+  const yv = (v) => Y0 - (Y0 - Y1) * (v - ymin) / (ymax - ymin);
+  yticks.forEach((v) => { el('line', { x1: X0, x2: X1, y1: yv(v), y2: yv(v), style: 'stroke:var(--grid);stroke-width:1' }, g);
+    txt(String(v), { x: X0 - 10, y: yv(v) + 4, 'text-anchor': 'end', style: small('var(--muted)') }, g); });
+  el('line', { x1: X0, x2: X1, y1: Y0, y2: Y0, style: 'stroke:var(--axis);stroke-width:1' }, g);
+  ticks.forEach((t) => txt(t.label, { x: xi(t.i), y: Y0 + 22, 'text-anchor': 'middle', style: small('var(--muted)') }, g));
+  txt(ylabel, { x: 18, y: (Y0 + Y1) / 2, transform: `rotate(-90 18 ${(Y0 + Y1) / 2})`, 'text-anchor': 'middle', style: small('var(--ink2)') }, g);
+  txt(title, { x: X0, y: 26, style: small('var(--ink2)', 500) }, g);
+  txt('synthetic demo data', { x: X1, y: 26, 'text-anchor': 'end', style: small('var(--muted)') }, g);
+  return { g, xi, yv };
+}
+function seriesPath(xi, yv, vals, upto, from) {
+  let d = '', started = false, last = Math.floor(upto);
+  for (let i = from || 0; i <= last && i < vals.length; i++) { if (vals[i] == null) { started = false; continue; }
+    d += (started ? 'L' : 'M') + xi(i).toFixed(1) + ' ' + yv(vals[i]).toFixed(1); started = true; }
+  if (upto > last && last + 1 < vals.length && vals[last] != null && vals[last + 1] != null) {
+    const f = upto - last; d += 'L' + lerp(xi(last), xi(last + 1), f).toFixed(1) + ' ' + yv(lerp(vals[last], vals[last + 1], f)).toFixed(1); }
+  return d || 'M0 0';
+}
+function niceTicks(lo, hi, step) { const a = []; for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) a.push(Math.round(v * 10) / 10); return a; }
+
+// ---- rolling z-score (step 3: on the seasonal leftovers) ---------------------
+function modeZ() {
+  const N = D.v.length, P = D.PICK, S = D.SPIKE, WU = D.WU, W = D.window, K = D.k;
+  // Two value scales: raw temperature, and the leftover (reading − usual value).
+  const rmin = Math.min(...D.r.filter((x) => x != null)), rmax = Math.max(...D.r.filter((x) => x != null));
+  const LLO = Math.floor(Math.min(-4, rmin - 1)), LHI = Math.ceil(Math.max(4, rmax + 1));
+  const C = chart(N, 60, 84, D.ticks, [], '', D.title);
+  const { xi } = C;
+  const yRaw = (v) => Y0 - (Y0 - Y1) * (v - 60) / (84 - 60);
+  const yLeft = (v) => Y0 - (Y0 - Y1) * (v - LLO) / (LHI - LLO);
+  const rawAxis = el('g', {}), leftAxis = el('g', {});
+  [60, 65, 70, 75, 80].forEach((v) => { el('line', { x1: X0, x2: X1, y1: yRaw(v), y2: yRaw(v), style: 'stroke:var(--grid)' }, rawAxis); txt(String(v), { x: X0 - 10, y: yRaw(v) + 4, 'text-anchor': 'end', style: small('var(--muted)') }, rawAxis); });
+  txt('Room temperature (°F)', { x: 18, y: (Y0 + Y1) / 2, transform: `rotate(-90 18 ${(Y0 + Y1) / 2})`, 'text-anchor': 'middle', style: small('var(--ink2)') }, rawAxis);
+  niceTicks(LLO, LHI, 2).forEach((v) => { el('line', { x1: X0, x2: X1, y1: yLeft(v), y2: yLeft(v), style: v === 0 ? 'stroke:var(--axis);stroke-width:1.5' : 'stroke:var(--grid)' }, leftAxis); txt((v > 0 ? '+' : '') + v, { x: X0 - 10, y: yLeft(v) + 4, 'text-anchor': 'end', style: small('var(--muted)') }, leftAxis); });
+  txt('Leftover (°F): reading − usual value', { x: 18, y: (Y0 + Y1) / 2, transform: `rotate(-90 18 ${(Y0 + Y1) / 2})`, 'text-anchor': 'middle', style: small('var(--ink2)') }, leftAxis);
+  const st = (i) => ({ mu: D.mu[i], sd: D.sd[i], r: D.r[i], z: (D.r[i] - D.mu[i]) / D.sd[i] });
+  const win = el('rect', { y: Y1, height: Y0 - Y1, style: 'fill:var(--window)' });
+  const band = el('rect', { style: 'fill:var(--zs-soft)' });
+  const bell = el('path', { style: 'fill:var(--zs-soft);stroke:var(--zs);stroke-width:2;stroke-linejoin:round' });
+  const bl = ['+' + K + ' std. dev.', 'average', '−' + K + ' std. dev.'].map((s) => txt(s, { style: small('var(--ink2)', 500) + HALO }));
+  const avg = el('line', { style: 'stroke:var(--zs);stroke-width:2;stroke-dasharray:7 5' });
+  const routine = el('path', { style: 'fill:none;stroke:var(--se);stroke-width:2.2;stroke-dasharray:9 6' });
+  const path = el('path', { style: 'fill:none;stroke:var(--line);stroke-width:2.6;stroke-linejoin:round;stroke-linecap:round' });
+  const dot = el('circle', { r: 6, style: 'fill:var(--line);stroke:var(--bg);stroke-width:2' });
+  const dia = el('path', { d: 'M0 -10 L10 0 L0 10 L-10 0 Z', style: 'fill:var(--zs);stroke:var(--bg);stroke-width:2' });
+  const note = txt('', { 'text-anchor': 'end', style: `fill:var(--ink);font:600 14px ${FONT}` + HALO });
+  const legend = txt('', { x: X1, y: Y1 + 16, 'text-anchor': 'end', style: small('var(--ink2)', 600) + HALO });
+  // Line drawn between the raw and leftover scales: p = 0 raw, p = 1 leftover.
+  const morphPath = (upto, p) => { let d = ''; const last = Math.min(N - 1, Math.floor(upto));
+    for (let i = 0; i <= last; i++) { if (D.r[i] == null) continue; const y = lerp(yRaw(D.v[i]), yLeft(D.r[i]), p); d += (d ? 'L' : 'M') + xi(i).toFixed(1) + ' ' + y.toFixed(1); }
+    if (upto > last && last + 1 < N) { const f = upto - last; const ya = lerp(yRaw(D.v[last]), yLeft(D.r[last]), p), yb = lerp(yRaw(D.v[last + 1]), yLeft(D.r[last + 1]), p); d += 'L' + lerp(xi(last), xi(last + 1), f).toFixed(1) + ' ' + lerp(ya, yb, f).toFixed(1); }
+    return d || 'M0 0'; };
+  const yv = yLeft;
+  function windowAt(i, a, bk, aa, bellK) {
+    const x0 = xi(Math.max(0, i - W)), x1 = xi(i - 1) + (xi(1) - xi(0)) * .5, xe = xi(i) + 10, { mu, sd } = st(i);
+    win.setAttribute('x', x0); win.setAttribute('width', Math.max(0, x1 - x0)); win.style.opacity = a;
+    const top = yv(mu + K * sd * bk), bot = yv(mu - K * sd * bk);
+    band.setAttribute('x', x0); band.setAttribute('width', xe - x0); band.setAttribute('y', top); band.setAttribute('height', Math.max(0, bot - top)); band.style.opacity = bk > 0 ? 1 : 0;
+    avg.setAttribute('x1', x0); avg.setAttribute('x2', xe); avg.setAttribute('y1', yv(mu)); avg.setAttribute('y2', yv(mu)); avg.style.opacity = aa;
+    if (bellK > 0) {
+      const w = Math.min(190, (xe - x0) * .4) * bellK; let d = `M${xe} ${yv(mu + K * sd).toFixed(1)}`;
+      for (let z = K; z >= -K - 1e-4; z -= .1) d += `L${(xe - w * Math.exp(-.5 * z * z)).toFixed(1)} ${yv(mu + z * sd).toFixed(1)}`;
+      bell.setAttribute('d', d + 'Z'); bell.style.opacity = 1;
+      const tight = yv(mu - K * sd) - yv(mu + K * sd) < 70;
+      [K, 0, -K].forEach((z, n) => { bl[n].setAttribute('x', xe + 6); bl[n].setAttribute('y', yv(mu + z * sd) + (tight ? (z > 0 ? -2 : z < 0 ? 11 : 4) : 4)); bl[n].style.opacity = (tight && z === 0) ? 0 : bellK; });
+    } else { bell.style.opacity = 0; bl.forEach((t) => t.style.opacity = 0); }
+  }
+  const showDot = (i, on) => { dot.setAttribute('cx', xi(i)); dot.setAttribute('cy', yv(D.r[i])); dot.style.opacity = on ? 1 : 0; };
+  const showDia = (i, k) => { dia.setAttribute('transform', `translate(${xi(i).toFixed(1)} ${yv(D.r[i]).toFixed(1)}) scale(${(1.1 * k).toFixed(3)})`); dia.style.opacity = k > 0 ? 1 : 0; };
+  const line = (u) => path.setAttribute('d', morphPath(u, 1));
+  const hrs = (W / 6) + ' hours';
+  return {
+    accent: 'var(--zs)',
+    title: ['Step 3 · How the rolling z-score works', 'It works on the leftovers from the seasonal step: each new leftover is compared with the leftovers just before it. If it sits far from their average, measured in standard deviations, it is flagged. It catches sudden changes.'],
+    end: ['z-score = how many standard deviations a leftover is from the recent average leftover', 'z = (leftover − recent average) ÷ standard deviation'],
+    scenes: [
+      { dur: 2.5, cap: 'The idea', sub: () => '' },
+      { dur: 3.5, cap: 'Room A1-01, with its usual value from the seasonal step.', sub: () => 'Solid line: the readings. Pink dashed: the usual value for that time of the week, learned in step 2.' },
+      { dur: 3.5, cap: 'Subtract the usual value: what is left is the leftover.', sub: () => 'The morning warm-up and the evening cool-down mostly disappear, so the line now hovers around 0.' },
+      { dur: 2.5, cap: `For each new leftover, the app looks back over a window of recent ones: in this case, ${hrs}.`, sub: () => `The shaded box is that look-back window: the ${W} readings before 13:00. Its length is a setting in the app.` },
+      { dur: 5, cap: 'It works out their average and standard deviation.', sub: () => { const a = st(P); return `Dashed line: recent average leftover (${f1(a.mu)} °F). Standard deviation ≈ ${f2(a.sd)} °F. The curve shows how leftovers would normally spread; the orange band covers ± ${K} standard deviations.`; } },
+      { dur: 3.5, cap: 'The window slides along, one reading at a time.', sub: () => 'Each new leftover that lands inside the band counts as normal.' },
+      { dur: 4.5, cap: 'At 14:10 the leftover jumps far above the band, so it is flagged.', sub: () => { const a = st(S); return `The reading was ${f1(D.v[S])} °F where ${f1(D.exp[S])} °F is usual, a leftover of ${f1(a.r)} °F: z = (${f1(a.r)} − ${f1(a.mu)}) ÷ ${f2(a.sd)} = ${f1(a.z)}. The flag line is ${K} standard deviations, also a setting.`; } },
+      { dur: 5, cap: 'The morning warm-up no longer trips it.', sub: () => `At ${D.lab[WU]} the heating is warming the room, as on every weekday. On the raw readings that rise scored z = ${f1(D.wu_raw_z)} and was a false alarm. With the routine removed first it scores z = ${f1(D.wu_z)}, inside the band. That is why the seasonal step comes first.` },
+      { dur: 3, cap: 'The idea in one line', sub: () => '' },
+    ],
+    render(j, s) {
+      windowAt(P, 0, 0, 0, 0); showDot(0, false); showDia(0, 0); note.style.opacity = 0; legend.style.opacity = 0;
+      routine.style.opacity = 0; rawAxis.style.opacity = 0; leftAxis.style.opacity = 1; path.setAttribute('d', 'M0 0');
+      if (j === 1) { rawAxis.style.opacity = 1; leftAxis.style.opacity = 0; path.setAttribute('d', morphPath(P * ease(s / 2), 0));
+        routine.setAttribute('d', seriesPath(xi, yRaw, D.exp, P * ease((s - 1) / 2))); routine.style.opacity = 1;
+        legend.textContent = 'usual value (step 2)'; legend.style.opacity = ease((s - 1) / .6); }
+      if (j === 2) { const p = ease((s - .5) / 2); rawAxis.style.opacity = 1 - p; leftAxis.style.opacity = p;
+        path.setAttribute('d', morphPath(P, p)); routine.setAttribute('d', seriesPath(xi, yRaw, D.exp, P)); routine.style.opacity = 1 - p;
+        legend.textContent = 'leftover = reading − usual value'; legend.style.opacity = p; }
+      if (j === 3) { line(P); windowAt(P, ease(s / .8), 0, 0, 0); showDot(P, true); }
+      if (j === 4) { line(P); windowAt(P, 1, ease((s - 1) / 1.2), ease(s / .8), ease((s - 2.4) / 1.2)); showDot(P, true); }
+      if (j === 5) { const i = Math.min(S - 1, P + 1 + Math.floor(s / .5)); line(i); windowAt(i, 1, 1, 1, 1); showDot(i, true); }
+      if (j === 6) { line(S - 1 + ease(s / .5)); windowAt(S, 1, 1, 1, 1); if (s < .9) showDot(S, s > .5); else showDia(S, pop((s - .9) / .5));
+        note.textContent = 'flagged for review'; note.setAttribute('x', xi(S) - 18); note.setAttribute('y', yv(D.r[S]) + 5); note.style.opacity = ease((s - 1.5) / .5); }
+      if (j === 7) { line(WU); windowAt(WU, ease(s / .8), 1, 1, 1); showDot(WU, true);
+        note.textContent = 'warm-up: not flagged'; note.setAttribute('x', xi(WU) - 14); note.setAttribute('y', yv(D.r[WU]) - 14); note.style.fill = 'var(--ink2)'; note.style.opacity = ease((s - 1) / .5); }
+      else note.style.fill = '';
+    },
+  };
+}
+
+// ---- seasonal baseline -------------------------------------------------------
+function modeS() {
+  const N = D.v.length, K = D.k, sc = D.scale;
+  const all = D.v.concat(D.exp).filter((x) => x != null);
+  const lo = Math.floor(Math.min(...all) - 1.5), hi = Math.ceil(Math.max(...all) + 1.5);
+  const C = chart(N, lo, hi, D.ticks, niceTicks(lo, hi, 2), 'Room temperature (°F)', D.title);
+  const { xi, yv } = C;
+  const night = el('rect', { x: xi(D.N0), width: xi(D.N1) - xi(D.N0), y: Y1, height: Y0 - Y1, style: 'fill:var(--window)' });
+  const nightLab = txt('the warm night', { x: (xi(D.N0) + xi(D.N1)) / 2, y: Y1 + 16, 'text-anchor': 'middle', style: small('var(--ink2)', 500) });
+  const band = el('path', { style: 'fill:var(--se-soft)' });
+  const sp = el('path', { d: seriesPath(xi, yv, D.sp, N - 1), style: 'fill:none;stroke:var(--muted);stroke-width:1.4;stroke-dasharray:3 4' });
+  const path = el('path', { style: 'fill:none;stroke:var(--line);stroke-width:2;stroke-linejoin:round' });
+  const routine = el('path', { style: 'fill:none;stroke:var(--se);stroke-width:2.6;stroke-dasharray:9 6;stroke-linejoin:round' });
+  const marks = el('g', {});
+  const tri = [];
+  for (let i = D.N0; i <= D.N1; i++) if (D.sflag[i]) tri.push({ i, e: el('path', { d: 'M0 -8 L7 5 L-7 5 Z', transform: `translate(${xi(i).toFixed(1)} ${yv(D.v[i]).toFixed(1)})`, style: 'fill:var(--se);stroke:var(--bg);stroke-width:1' }, marks) });
+  const zNote = txt('', { x: (xi(D.N0) + xi(D.N1)) / 2, y: Y0 - 14, 'text-anchor': 'middle', style: `fill:var(--ink);font:600 14px ${FONT}` + HALO });
+  const legend = txt('', { x: X1, y: Y1 + 16, 'text-anchor': 'end', style: small('var(--ink2)', 600) + HALO });
+  const H = D.hol, NH = H.v.length;
+  const hg = el('g', { style: 'opacity:0' });
+  const hbg = el('rect', { x: 0, y: 0, width: 960, height: 540, style: 'fill:var(--bg)' }, hg);
+  const hlo = Math.floor(Math.min(...H.v, ...H.exp) - 1.5), hhi = Math.ceil(Math.max(...H.v, ...H.exp) + 1.5);
+  const hxi = (i) => X0 + (X1 - X0) * i / (NH - 1), hyv = (v) => Y0 - (Y0 - Y1) * (v - hlo) / (hhi - hlo);
+  niceTicks(hlo, hhi, 2).forEach((v) => { el('line', { x1: X0, x2: X1, y1: hyv(v), y2: hyv(v), style: 'stroke:var(--grid)' }, hg); txt(String(v), { x: X0 - 10, y: hyv(v) + 4, 'text-anchor': 'end', style: small('var(--muted)') }, hg); });
+  el('line', { x1: X0, x2: X1, y1: Y0, y2: Y0, style: 'stroke:var(--axis)' }, hg);
+  H.ticks.forEach((t) => txt(t.label, { x: hxi(t.i), y: Y0 + 22, 'text-anchor': 'middle', style: small('var(--muted)') }, hg));
+  txt('Room temperature (°F)', { x: 18, y: (Y0 + Y1) / 2, transform: `rotate(-90 18 ${(Y0 + Y1) / 2})`, 'text-anchor': 'middle', style: small('var(--ink2)') }, hg);
+  txt(H.title, { x: X0, y: 26, style: small('var(--ink2)', 500) }, hg);
+  txt('synthetic demo data', { x: X1, y: 26, 'text-anchor': 'end', style: small('var(--muted)') }, hg);
+  el('rect', { x: hxi(H.H0), width: hxi(H.H1) - hxi(H.H0), y: Y1, height: Y0 - Y1, style: 'fill:var(--window)' }, hg);
+  txt('holiday: building closed', { x: (hxi(H.H0) + hxi(H.H1)) / 2, y: Y1 + 16, 'text-anchor': 'middle', style: small('var(--ink2)', 500) }, hg);
+  let hb = '', hd = ''; for (let i = 0; i < NH; i++) hb += (i ? 'L' : 'M') + hxi(i).toFixed(1) + ' ' + hyv(H.exp[i] + K * sc).toFixed(1);
+  for (let i = NH - 1; i >= 0; i--) hd += 'L' + hxi(i).toFixed(1) + ' ' + hyv(H.exp[i] - K * sc).toFixed(1);
+  el('path', { d: hb + hd + 'Z', style: 'fill:var(--se-soft)' }, hg);
+  el('path', { d: seriesPath(hxi, hyv, H.exp, NH - 1), style: 'fill:none;stroke:var(--se);stroke-width:2.4;stroke-dasharray:9 6' }, hg);
+  el('path', { d: seriesPath(hxi, hyv, H.v, NH - 1), style: 'fill:none;stroke:var(--line);stroke-width:2' }, hg);
+  const htri = el('g', {}, hg);
+  H.v.forEach((v, i) => { if (H.flag[i] && i >= H.H0 && i <= H.H1 && i % 2 === 0) el('path', { d: 'M0 -7 L6 4 L-6 4 Z', transform: `translate(${hxi(i).toFixed(1)} ${hyv(v).toFixed(1)})`, style: 'fill:var(--se);stroke:var(--bg);stroke-width:1' }, htri); });
+  const mix = (p) => D.exp.map((_, i) => { const a = D.one[i], b = D.few[i], c = D.exp[i];
+    return p < 1 ? lerp(a, b, ease(p)) : lerp(b, c, ease(p - 1)); });
+  const bandPath = (k) => { let up = '', dn = '';
+    for (let i = 0; i < N; i++) up += (i ? 'L' : 'M') + xi(i).toFixed(1) + ' ' + yv(D.exp[i] + K * sc * k).toFixed(1);
+    for (let i = N - 1; i >= 0; i--) dn += 'L' + xi(i).toFixed(1) + ' ' + yv(D.exp[i] - K * sc * k).toFixed(1);
+    return up + dn + 'Z'; };
+  const T = D.T, zT = (D.v[T] - D.exp[T]) / sc;
+  return {
+    accent: 'var(--se)',
+    title: ['Step 2 · How the seasonal baseline works', 'Each sensor follows a daily and weekly routine. The app learns that routine, then flags readings that are far from their usual value for that time of the week, measured in standard deviations. What is left after removing the routine (the leftover) feeds steps 3 and 4.'],
+    end: ['seasonal z = how many standard deviations a reading is from its usual value for that time of the week', 'usual value = the sensor’s own daily and weekly routine'],
+    scenes: [
+      { dur: 2.5, cap: 'The idea', sub: () => '' },
+      { dur: 3, cap: 'Room B1-01 follows a routine: warm while occupied, cooler at night.', sub: () => 'Four weekdays of readings, every 10 minutes. The grey dotted line is the setpoint the room is told to hold.' },
+      { dur: 5, cap: 'The app learns the usual shape of each day by adding smooth waves together.', sub: () => `First one daily wave, then sharper waves on top (here ${D.harm} per day, a setting), plus a weekly wave so weekdays and weekends can differ. This sum of waves is a Fourier series, fitted to all of this sensor’s data.` },
+      { dur: 3.5, cap: 'Around that routine it allows a usual range.', sub: () => `The leftovers (reading − routine) have a standard deviation of about ${f2(sc)} °F. The pink band is the routine ± ${K} standard deviations.` },
+      { dur: 5, cap: 'On the night of Oct 22 the room never cooled down, so it is flagged.', sub: () => `At ${D.lab[T]}, it read ${f1(D.v[T])} °F where ${f1(D.exp[T])} °F is usual: z = (${f1(D.v[T])} − ${f1(D.exp[T])}) ÷ ${f2(sc)} = ${f1(zT)}. ${D.night_seasonal} of the ${D.night_n} night readings were flagged. The rolling z-score flagged ${D.night_z}: the night stayed warm without a sudden jump.` },
+      { dur: 5, cap: 'Its blind spot: days that break the routine.', sub: () => `Monday Oct 12 was a holiday and the building stayed closed, but the routine expected a normal Monday. In room A1-01 it flagged ${D.hol.n} readings that day. The method cannot know about holidays or events unless it is told; a holiday calendar is future work.` },
+      { dur: 3, cap: 'The idea in one line', sub: () => '' },
+    ],
+    render(j, s) {
+      path.setAttribute('d', seriesPath(xi, yv, D.v, j === 1 ? (N - 1) * ease(s / 2.6) : (j > 1 ? N - 1 : 0)));
+      sp.style.opacity = j >= 1 && j <= 5 ? .9 : 0;
+      routine.style.opacity = 0; band.style.opacity = 0; legend.style.opacity = 0;
+      night.style.opacity = 0; nightLab.style.opacity = 0; zNote.style.opacity = 0;
+      tri.forEach((t) => t.e.style.opacity = 0);
+      if (j === 2) { const p = s < 1.5 ? 0 : s < 3 ? (s - 1.5) / 1.5 : 1 + (s - 3) / 1.5;
+        routine.setAttribute('d', seriesPath(xi, yv, mix(Math.min(2, p)), N - 1)); routine.style.opacity = ease(s / .6);
+        legend.textContent = s < 1.5 ? 'routine: one daily wave' : s < 3 ? 'routine: + sharper waves' : 'routine: + weekly wave (full fit)'; legend.style.opacity = 1; }
+      if (j >= 3 && j <= 4) { routine.setAttribute('d', seriesPath(xi, yv, D.exp, N - 1)); routine.style.opacity = 1;
+        band.setAttribute('d', bandPath(j === 3 ? ease(s / 1.5) : 1)); band.style.opacity = 1;
+        legend.textContent = 'routine ± ' + K + ' std. dev.'; legend.style.opacity = 1; }
+      if (j === 4) { night.style.opacity = 1; nightLab.style.opacity = 1;
+        const shown = D.N0 + (D.N1 - D.N0) * ease((s - .6) / 2.4);
+        tri.forEach((t) => t.e.style.opacity = t.i <= shown ? 1 : 0); }
+      hg.style.opacity = j === 5 ? ease(s / .5) : 0;
+      htri.style.opacity = j === 5 ? ease((s - 1.2) / .8) : 0;
+    },
+  };
+}
+
+// ---- Isolation Forest --------------------------------------------------------
+function modeI() {
+  const n = D.hx.length;
+  const ylo = Math.floor(Math.min(...D.ty) - 1), yhi = Math.ceil(Math.max(...D.ty) + 1);
+  const xi = (h) => X0 + (X1 - X0) * h / 24, yv = (v) => Y0 - (Y0 - Y1) * (v - ylo) / (yhi - ylo);
+  const g = el('g', {});
+  niceTicks(ylo, yhi, 2).forEach((v) => { el('line', { x1: X0, x2: X1, y1: yv(v), y2: yv(v), style: 'stroke:var(--grid)' }, g); txt(String(v), { x: X0 - 10, y: yv(v) + 4, 'text-anchor': 'end', style: small('var(--muted)') }, g); });
+  [0, 3, 6, 9, 12, 15, 18, 21, 24].forEach((h) => txt(String(h).padStart(2, '0') + ':00', { x: xi(h), y: Y0 + 22, 'text-anchor': 'middle', style: small('var(--muted)') }, g));
+  el('line', { x1: X0, x2: X1, y1: Y0, y2: Y0, style: 'stroke:var(--axis)' }, g);
+  txt('Room temperature (°F)', { x: 18, y: (Y0 + Y1) / 2, transform: `rotate(-90 18 ${(Y0 + Y1) / 2})`, 'text-anchor': 'middle', style: small('var(--ink2)') }, g);
+  txt('Time of day', { x: (X0 + X1) / 2, y: Y0 + 44, 'text-anchor': 'middle', style: small('var(--ink2)') }, g);
+  txt(D.title, { x: X0, y: 26, style: small('var(--ink2)', 500) }, g);
+  txt('synthetic demo data', { x: X1, y: 26, 'text-anchor': 'end', style: small('var(--muted)') }, g);
+  const toX = (z) => xi(z * D.std[0] + D.mean[0]), toY = (z) => yv(z * D.std[1] + D.mean[1]);
+  const cell = el('rect', { style: 'fill:var(--if-soft);stroke:var(--if);stroke-width:1.5' });
+  const dots = el('g', {});
+  const pts = D.hx.map((h, k) => el('circle', { cx: xi(h).toFixed(1), cy: yv(D.ty[k]).toFixed(1), r: 3, style: 'fill:var(--line);opacity:.35' }, dots));
+  const flags = el('g', {});
+  const rings = D.flag.map((f, k) => f ? el('circle', { cx: xi(D.hx[k]), cy: yv(D.ty[k]), r: 6, style: 'fill:none;stroke:var(--if);stroke-width:2' }, flags) : null).filter(Boolean);
+  const cutG = el('g', {});
+  const cutEls = [];
+  const hi = (k, color) => { const c = el('circle', { cx: xi(D.hx[k]), cy: yv(D.ty[k]), r: 7, style: `fill:${color};stroke:var(--bg);stroke-width:2` }); return c; };
+  const tDot = hi(D.T, 'var(--if)'), nDot = hi(D.Nn, 'var(--ink)');
+  const tLab = txt('', { style: `fill:var(--ink);font:600 13px ${FONT}` + HALO }), nLab = txt('', { style: `fill:var(--ink);font:600 13px ${FONT}` + HALO });
+  const counter = txt('', { x: X1, y: Y1 + 18, 'text-anchor': 'end', style: `fill:var(--ink);font:600 15px ${FONT}` + HALO });
+  function drawCuts(cuts, left, shown, t0) {
+    cutEls.forEach((e) => e.remove()); cutEls.length = 0;
+    const m = Math.min(cuts.length, Math.floor(shown));
+    let lo = [-99, -99], hi = [99, 99];
+    for (let k = 0; k < m; k++) { const c = cuts[k];
+      const p = k === m - 1 ? ease((shown - k) * 1.2) : 1;
+      const bx0 = toX(Math.max(c.lo[0], -9)), bx1 = toX(Math.min(c.hi[0], 9)), by0 = toY(Math.max(c.lo[1], -9)), by1 = toY(Math.min(c.hi[1], 9));
+      const ln = c.f === 0 ? el('line', { x1: toX(c.c), x2: toX(c.c), y1: Math.max(Y1, Math.min(Y0, by0)), y2: lerp(Math.max(Y1, Math.min(Y0, by0)), Math.max(Y1, Math.min(Y0, by1)), p) }, cutG)
+                           : el('line', { y1: toY(c.c), y2: toY(c.c), x1: Math.max(X0, Math.min(X1, bx0)), x2: lerp(Math.max(X0, Math.min(X1, bx0)), Math.max(X0, Math.min(X1, bx1)), p) }, cutG);
+      ln.setAttribute('style', 'stroke:var(--ink);stroke-width:1.6;opacity:.75'); cutEls.push(ln);
+      const after = cuts[k + 1] || null;
+      lo = after ? after.lo : lo; hi = after ? after.hi : hi;
+    }
+    // the target's cell after the last cut shown
+    const next = cuts[m] ? cuts[m] : null;
+    let clo = next ? next.lo : null, chi = next ? next.hi : null;
+    if (!next && m > 0) { const c = cuts[m - 1]; clo = c.lo.slice(); chi = c.hi.slice(); const tz = t0; if (tz[c.f] < c.c) chi[c.f] = c.c; else clo[c.f] = c.c; }
+    if (clo && m > 0) { const x0 = Math.max(X0, toX(clo[0])), x1 = Math.min(X1, toX(chi[0])), y0 = Math.min(Y0, toY(clo[1])), y1 = Math.max(Y1, toY(chi[1]));
+      cell.setAttribute('x', x0); cell.setAttribute('y', y1); cell.setAttribute('width', Math.max(0, x1 - x0)); cell.setAttribute('height', Math.max(0, y0 - y1)); cell.style.opacity = 1; }
+    else cell.style.opacity = 0;
+    counter.textContent = `Readings left in its box: ${left[m].toLocaleString('en-US')}` + (left[m] === 1 ? ' (alone)' : ''); counter.style.opacity = 1;
+  }
+  const z = (k) => [(D.hx[k] - D.mean[0]) / D.std[0], (D.ty[k] - D.mean[1]) / D.std[1]];
+  const pct = Math.round(D.contamination * 1000) / 10;
+  // Slow, readable pacing for the cutting scenes: a fixed time per cut, a short
+  // lead-in, and a hold at the end so the final picture can be studied.
+  const CUT_S = 2.4, CUT_N = 1.7, LEAD = 1.2, TAIL = 4;  // the afternoon reading needs more cuts, so each is a little quicker
+  const durT = LEAD + CUT_S * D.cutsT.length + TAIL, durN = LEAD + CUT_N * D.cutsN.length + TAIL;
+  return {
+    accent: 'var(--if)',
+    title: ['Step 4 · How the Isolation Forest works', 'Unusual readings are easy to separate from the crowd. The app cuts the data at random, again and again, and counts how many cuts it takes to get each reading on its own.'],
+    end: ['Isolation Forest score = how easily a reading is separated from the rest', 'few random cuts → high score → flagged if in the top share'],
+    scenes: [
+      { dur: 2.5, cap: 'The idea', sub: () => '' },
+      { dur: 5, cap: 'Each dot is one reading from room B1-01: its time of day and its temperature.', sub: () => `Most readings crowd into a warm daytime group and a cooler night group. The app actually uses ${D.nfeat} facts per reading, including the leftover from step 2; 2 are shown here so they can be drawn.` },
+      { dur: durT, cap: `Random cuts get this warm night reading on its own in ${D.cutsT.length} cuts.`, sub: () => `${D.tT}: ${f1(D.vT)} °F while the setpoint was ${D.spT == null ? '—' : f1(D.spT)} °F. Each cut picks time or temperature and a cut point at random, then keeps the side the reading is on.` },
+      { dur: durN, cap: `A typical afternoon reading takes ${D.cutsN.length} cuts.`, sub: () => `${D.tN}: ${f1(D.vN)} °F sits in the crowd, so many more cuts are needed before it is alone.` },
+      { dur: 7, cap: 'Fewer cuts means a higher anomaly score.', sub: () => `The app repeats this with ${D.trees} random trees and averages. In this picture: ${f1(D.avgT)} cuts for the night reading vs ${f1(D.avgN)} for the afternoon one. In the app’s full model the night reading scores ${f2(D.scoreT)}; a typical reading scores about ${f2(D.scoreMed)}.` },
+      { dur: 6, cap: `The highest ${pct}% of scores for this sensor are flagged.`, sub: () => `${D.nflag} readings scored ${f2(D.tau)} or more. That share (the contamination setting) is a choice of how many to review, not a fault rate.` },
+      { dur: 3, cap: 'The idea in one line', sub: () => '' },
+    ],
+    render(j, s) {
+      dots.style.opacity = j === 1 ? ease(s / 1.2) : (j > 1 ? 1 : 0);
+      flags.style.opacity = 0; tDot.style.opacity = 0; nDot.style.opacity = 0; tLab.style.opacity = 0; nLab.style.opacity = 0;
+      counter.style.opacity = 0; cell.style.opacity = 0; cutEls.forEach((e) => e.remove()); cutEls.length = 0;
+      if (j === 2) { tDot.style.opacity = 1; drawCuts(D.cutsT, D.leftT, Math.max(0, (s - LEAD) / CUT_S), z(D.T)); }
+      if (j === 3) { nDot.style.opacity = 1; drawCuts(D.cutsN, D.leftN, Math.max(0, (s - LEAD) / CUT_N), z(D.Nn)); }
+      if (j === 4 || j === 5) { tDot.style.opacity = 1; nDot.style.opacity = j === 4 ? 1 : 0;
+        const place = (t, k, s1) => { t.textContent = s1; t.setAttribute('x', xi(D.hx[k]) + (D.hx[k] > 18 ? -12 : 12)); t.setAttribute('text-anchor', D.hx[k] > 18 ? 'end' : 'start'); t.setAttribute('y', yv(D.ty[k]) - 12); };
+        place(tLab, D.T, `${f1(D.avgT)} cuts · score ${f2(D.scoreT)}`); tLab.style.opacity = j === 4 ? ease(s / .6) : 0;
+        place(nLab, D.Nn, `${f1(D.avgN)} cuts · score ≈ ${f2(D.scoreMed)}`); nLab.style.opacity = j === 4 ? ease((s - .8) / .6) : 0; }
+      if (j === 5) { flags.style.opacity = ease(s / 1); }
+    },
+  };
+}
+
+// ---- constant window ---------------------------------------------------------
+function modeC() {
+  const N = D.v.length, W = D.window;
+  const lo = Math.floor(Math.min(...D.v) - 2), hi = Math.ceil(Math.max(...D.v) + 2);
+  const C = chart(N, lo, hi, D.ticks, niceTicks(lo, hi, 5), 'Supply air temperature (°F)', D.title);
+  const { xi, yv } = C;
+  const win = el('rect', { y: Y1, height: Y0 - Y1, style: 'fill:var(--window)' });
+  const mx = el('line', { style: 'stroke:var(--fl);stroke-width:1.5;stroke-dasharray:5 4' }), mn = el('line', { style: 'stroke:var(--fl);stroke-width:1.5;stroke-dasharray:5 4' });
+  const rng = el('line', { style: 'stroke:var(--fl);stroke-width:3' });
+  const freeze = el('line', { x1: xi(D.START), x2: xi(D.START), y1: Y1, y2: Y0, style: 'stroke:var(--muted);stroke-width:1.2;stroke-dasharray:3 4' });
+  const freezeLab = txt('freeze starts', { x: xi(D.START) + 6, y: Y1 + 16, style: small('var(--ink2)', 500) });
+  const path = el('path', { style: 'fill:none;stroke:var(--line);stroke-width:2;stroke-linejoin:round' });
+  const sq = el('g', {});
+  const squares = []; D.flag.forEach((f, i) => { if (f) squares.push({ i, e: el('rect', { x: xi(i) - 4, y: yv(D.v[i]) - 4, width: 8, height: 8, style: 'fill:var(--fl);stroke:var(--bg);stroke-width:1' }, sq) }); });
+  const dot = el('circle', { r: 6, style: 'fill:var(--line);stroke:var(--bg);stroke-width:2' });
+  const readout = txt('', { x: X1, y: Y1 + 18, 'text-anchor': 'end', style: `fill:var(--ink);font:600 15px ${FONT}` + HALO });
+  function windowAt(i) {
+    const a = Math.max(0, i - W), x0 = xi(a), x1 = xi(i - 1) + (xi(1) - xi(0)) * .5;
+    win.setAttribute('x', x0); win.setAttribute('width', x1 - x0); win.style.opacity = 1;
+    let vmax = -1e9, vmin = 1e9; for (let k = a; k < i; k++) { vmax = Math.max(vmax, D.v[k]); vmin = Math.min(vmin, D.v[k]); }
+    [[mx, vmax], [mn, vmin]].forEach(([l, v]) => { l.setAttribute('x1', x0); l.setAttribute('x2', x1); l.setAttribute('y1', yv(v)); l.setAttribute('y2', yv(v)); l.style.opacity = 1; });
+    rng.setAttribute('x1', x1 + 6); rng.setAttribute('x2', x1 + 6); rng.setAttribute('y1', yv(vmax)); rng.setAttribute('y2', yv(vmin)); rng.style.opacity = 1;
+    const r = vmax - vmin; readout.textContent = `Range in window: ${f2(r)} °F` + (r === 0 ? '  → flagged' : ''); readout.style.opacity = 1;
+    readout.style.fill = 'var(--ink)';
+    dot.setAttribute('cx', xi(i)); dot.setAttribute('cy', yv(D.v[i])); dot.style.opacity = 1;
+  }
+  return {
+    accent: 'var(--fl)',
+    title: ['Step 1 · How the constant-window check works', 'A working sensor always flickers a little. If every reading in the look-back window is exactly the same, the sensor may be stuck, so it is flagged for review. It runs first: readings from a stuck sensor are kept out of learning in steps 2 and 4.'],
+    end: ['Flag when every reading in the window is identical', 'range = highest − lowest = 0'],
+    scenes: [
+      { dur: 2.5, cap: 'The idea', sub: () => '' },
+      { dur: 3, cap: 'Supply air from air handler B, every 10 minutes.', sub: () => 'Normally the reading flickers. On Saturday morning it stops moving.' },
+      { dur: 3.5, cap: `The app looks at the last ${W} readings (${W / 6} hours here) and measures their range: highest − lowest.`, sub: () => `Before the freeze the range is ${f2(D.range[D.BEFORE])} °F, so nothing is flagged. The window length is a setting.` },
+      { dur: 5, cap: 'At 09:00 the reading freezes, but the window still holds older, changing readings.', sub: () => 'Until the whole window is identical, the range stays above zero and nothing is flagged.' },
+      { dur: 5, cap: `Once all ${W / 6} hours are identical, the range is 0 and the readings are flagged.`, sub: () => `The first flag comes on ${D.lab[D.FIRST]}, ${W / 6} hours after the freeze began. That delay comes from the window length.` },
+      { dur: 4, cap: 'Why this check runs first.', sub: () => 'A stuck sensor is not reporting the room. Its flagged readings are kept out of learning the routine (step 2) and training the Isolation Forest (step 4), so a frozen value is never taught as normal. They are still shown and scored.' },
+      { dur: 3, cap: 'The idea in one line', sub: () => '' },
+    ],
+    render(j, s) {
+      [win, mx, mn, rng, readout, dot].forEach((e) => e.style.opacity = 0);
+      freeze.style.opacity = j >= 3 && j <= 5 ? 1 : 0; freezeLab.style.opacity = freeze.style.opacity;
+      squares.forEach((q) => q.e.style.opacity = 0);
+      path.setAttribute('d', seriesPath(xi, yv, D.v, j === 1 ? (N - 1) * ease(s / 2.6) : (j > 1 ? N - 1 : 0)));
+      if (j === 2) { windowAt(D.BEFORE); win.style.opacity = ease(s / .8); }
+      if (j === 3) windowAt(Math.round(lerp(D.START, D.FIRST - 1, ease((s - .4) / 4))));
+      if (j === 4) { const i = Math.round(lerp(D.FIRST - 1, Math.min(N - 1, D.FIRST + 40), ease((s - .3) / 3.8))); windowAt(i); squares.forEach((q) => q.e.style.opacity = q.i <= i ? 1 : 0); }
+      if (j === 5) { windowAt(D.FIRST + 12); squares.forEach((q) => q.e.style.opacity = 1); }
+    },
+  };
+}
+
+// ---- player ------------------------------------------------------------------
+const M = ({ zscore: modeZ, seasonal: modeS, iforest: modeI, constant: modeC })[MODE]();
+document.documentElement.style.setProperty('--accent', M.accent);
+document.getElementById('titleH').textContent = M.title[0]; document.getElementById('titleP').textContent = M.title[1];
+document.getElementById('endH').textContent = M.end[0]; document.getElementById('endP').textContent = M.end[1];
+svg.setAttribute('aria-label', M.title[0]);
+const SC = M.scenes; let acc = 0; SC.forEach((s) => { s.start = acc; acc += s.dur; s.end = acc; }); const TOTAL = acc;
+const capEl = document.getElementById('caption'), subEl = document.getElementById('sub'), stepEl = document.getElementById('stepno');
+const titleCard = document.getElementById('titleCard'), endCard = document.getElementById('endCard');
+const playBtn = document.getElementById('play'), backBtn = document.getElementById('back'), nextBtn = document.getElementById('next');
+const scrub = document.getElementById('scrub'), holdBox = document.getElementById('hold');
+const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+let shown = -1, t = 0, playing = false, last = 0;
+const sceneAt = (x) => { for (let j = 0; j < SC.length; j++) if (x < SC[j].end) return j; return SC.length - 1; };
+function render(x) {
+  const j = sceneAt(x), s = x - SC[j].start;
+  if (j !== shown) { shown = j; capEl.textContent = SC[j].cap; subEl.textContent = SC[j].sub(); stepEl.textContent = `Step ${j + 1} of ${SC.length}`; }
+  titleCard.hidden = j !== 0; endCard.hidden = j !== SC.length - 1;
+  M.render(j, s);
+  scrub.value = Math.round(1000 * x / TOTAL);
+}
+function setPlaying(p) { playing = p; playBtn.textContent = p ? '❚❚ Pause' : '▶ Play'; playBtn.setAttribute('aria-pressed', String(p)); }
+function seek(x) { t = Math.max(0, Math.min(TOTAL - 1e-6, x)); render(t); backBtn.disabled = t < .05; nextBtn.disabled = sceneAt(t) === SC.length - 1; }
+function play() { if (t >= TOTAL - .01) seek(0); if (calm) { seek(SC[sceneAt(t)].end - 1e-3); setPlaying(false); return; } setPlaying(true); last = performance.now(); }
+function pause() { setPlaying(false); }
+function next() { const j = sceneAt(t); if (j < SC.length - 1) { seek(SC[j + 1].start); play(); } }
+function back() { const j = sceneAt(t), s = t - SC[j].start; seek(s > .6 || j === 0 ? SC[j].start : SC[j - 1].start); play(); }
+function tick(now) {
+  if (playing) { const prev = t, dt = Math.min(.1, (now - last) / 1000); last = now; let nt = prev + dt; const j = sceneAt(prev);
+    if (holdBox.checked && nt >= SC[j].end - 1e-3) { nt = SC[j].end - 1e-3; pause(); }
+    if (nt >= TOTAL - 1e-3) { nt = TOTAL - 1e-3; pause(); }
+    seek(nt); }
+  requestAnimationFrame(tick);
+}
+playBtn.addEventListener('click', () => playing ? pause() : play());
+nextBtn.addEventListener('click', next); backBtn.addEventListener('click', back);
+scrub.addEventListener('input', () => { pause(); seek(TOTAL * scrub.value / 1000); });
+document.addEventListener('keydown', (e) => {
+  if (e.target.type === 'range' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
+  if (e.key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); playing ? pause() : play(); }
+  else if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); next(); }
+  else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); back(); }
+});
+seek(0); requestAnimationFrame(tick);
+</script>
+</body>
+</html>

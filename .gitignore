@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# App outputs (exports, run artifacts)
+outputs/*
+!outputs/.gitkeep
+
+# IMPORTANT (proposal §5.5 / §11): never commit institutional or otherwise
+# sensitive BAS/HVAC data. Only the clearly-labeled synthetic sample in
+# data/sample/ belongs in version control.
+data/*
+!data/README.md
+!data/sample/
+data/sample/*
+!data/sample/synthetic_hvac_sample.csv
+!data/sample/building_layout.json
+
+# Streamlit secrets (API keys) - never commit
+.streamlit/secrets.toml
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

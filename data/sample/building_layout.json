@@ -1,0 +1,50 @@
+{
+  "_comment": "FICTIONAL layout for the synthetic sample. These buildings do not exist; sizes are in metres and only set the drawing. It is not a real BIM or IFC model.",
+  "name": "Imaginary demo campus",
+  "floor_height": 4.0,
+  "buildings": [
+    {
+      "id": "BLDG-A",
+      "origin": [0, 0],
+      "size": [24, 16],
+      "floors": [
+        {
+          "id": "1",
+          "rooms": [
+            {"zone": "A1-01", "name": "Open office", "rect": [0, 0, 12, 16], "sensors": ["ZAT-A1-01"]},
+            {"zone": "A1-02", "name": "Meeting rooms", "rect": [12, 0, 12, 16], "sensors": ["ZAT-A1-02"]}
+          ]
+        },
+        {
+          "id": "2",
+          "rooms": [
+            {"zone": "A2-01", "name": "Studio", "rect": [0, 0, 24, 16], "sensors": ["ZAT-A2-01"]}
+          ]
+        }
+      ],
+      "roof": [
+        {"zone": "AHU", "name": "Air handler A", "rect": [3, 4, 8, 6], "height": 2.2, "sensors": ["SAT-AHU-A"]}
+      ]
+    },
+    {
+      "id": "BLDG-B",
+      "origin": [42, 0],
+      "size": [20, 14],
+      "floors": [
+        {
+          "id": "1",
+          "rooms": [
+            {"zone": "B1-01", "name": "Lab", "rect": [0, 0, 11, 14], "sensors": ["ZAT-B1-01"]},
+            {"zone": "B1-02", "name": "Workshop", "rect": [11, 0, 9, 14], "sensors": ["ZAT-B1-02"]}
+          ]
+        }
+      ],
+      "roof": [
+        {"zone": "AHU", "name": "Air handler B", "rect": [11, 4, 7, 6], "height": 2.2, "sensors": ["SAT-AHU-B"]}
+      ]
+    }
+  ],
+  "site": [
+    {"zone": "OUTDOOR", "name": "Weather station", "point": [-10, 22], "height": 6.0, "sensors": ["OAT-SITE-01"]}
+  ]
+}

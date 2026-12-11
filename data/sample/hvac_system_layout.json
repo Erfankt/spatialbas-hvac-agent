@@ -1,0 +1,287 @@
+{
+ "_comment": "FICTIONAL building for the synthetic sample v3; not a real BIM or IFC model.",
+ "name": "Imaginary three-floor office",
+ "floor_height": 4.0,
+ "buildings": [
+  {
+   "id": "BLDG-1",
+   "origin": [
+    0,
+    0
+   ],
+   "size": [
+    48,
+    18
+   ],
+   "floors": [
+    {
+     "id": "1",
+     "rooms": [
+      {
+       "zone": "1-01",
+       "name": "Lobby",
+       "rect": [
+        0,
+        0,
+        12,
+        18
+       ],
+       "sensors": [
+        "VAV-1-01.ZoneTemp",
+        "VAV-1-01.Airflow",
+        "VAV-1-01.Damper",
+        "VAV-1-01.Reheat",
+        "VAV-1-01.DAT"
+       ]
+      },
+      {
+       "zone": "1-02",
+       "name": "Open office west",
+       "rect": [
+        12,
+        0,
+        12,
+        18
+       ],
+       "sensors": [
+        "VAV-1-02.ZoneTemp",
+        "VAV-1-02.Airflow",
+        "VAV-1-02.Damper",
+        "VAV-1-02.Reheat",
+        "VAV-1-02.DAT"
+       ]
+      },
+      {
+       "zone": "1-03",
+       "name": "Training room",
+       "rect": [
+        24,
+        0,
+        12,
+        18
+       ],
+       "sensors": [
+        "VAV-1-03.ZoneTemp",
+        "VAV-1-03.Airflow",
+        "VAV-1-03.Damper",
+        "VAV-1-03.Reheat",
+        "VAV-1-03.DAT"
+       ]
+      },
+      {
+       "zone": "MECH",
+       "name": "Mechanical room (hot-water plant)",
+       "rect": [
+        36,
+        0,
+        12,
+        18
+       ],
+       "sensors": [
+        "HW.HWST",
+        "HW.HWRT",
+        "HW.DP",
+        "BLR-1.Fire",
+        "BLR-2.Fire",
+        "HWP-1.Speed"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "2",
+     "rooms": [
+      {
+       "zone": "2-01",
+       "name": "Open office south",
+       "rect": [
+        0,
+        0,
+        16,
+        18
+       ],
+       "sensors": [
+        "VAV-2-01.ZoneTemp",
+        "VAV-2-01.Airflow",
+        "VAV-2-01.Damper",
+        "VAV-2-01.Reheat",
+        "VAV-2-01.DAT"
+       ]
+      },
+      {
+       "zone": "2-02",
+       "name": "Corner office west",
+       "rect": [
+        16,
+        0,
+        16,
+        18
+       ],
+       "sensors": [
+        "VAV-2-02.ZoneTemp",
+        "VAV-2-02.Airflow",
+        "VAV-2-02.Damper",
+        "VAV-2-02.Reheat",
+        "VAV-2-02.DAT"
+       ]
+      },
+      {
+       "zone": "2-03",
+       "name": "Conference room",
+       "rect": [
+        32,
+        0,
+        16,
+        18
+       ],
+       "sensors": [
+        "VAV-2-03.ZoneTemp",
+        "VAV-2-03.Airflow",
+        "VAV-2-03.Damper",
+        "VAV-2-03.Reheat",
+        "VAV-2-03.DAT"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "3",
+     "rooms": [
+      {
+       "zone": "3-01",
+       "name": "Open office north",
+       "rect": [
+        0,
+        0,
+        16,
+        18
+       ],
+       "sensors": [
+        "VAV-3-01.ZoneTemp",
+        "VAV-3-01.Airflow",
+        "VAV-3-01.Damper",
+        "VAV-3-01.Reheat",
+        "VAV-3-01.DAT"
+       ]
+      },
+      {
+       "zone": "3-02",
+       "name": "Open office south",
+       "rect": [
+        16,
+        0,
+        16,
+        18
+       ],
+       "sensors": [
+        "VAV-3-02.ZoneTemp",
+        "VAV-3-02.Airflow",
+        "VAV-3-02.Damper",
+        "VAV-3-02.Reheat",
+        "VAV-3-02.DAT"
+       ]
+      },
+      {
+       "zone": "3-03",
+       "name": "Server and print room",
+       "rect": [
+        32,
+        0,
+        16,
+        18
+       ],
+       "sensors": [
+        "VAV-3-03.ZoneTemp",
+        "VAV-3-03.Airflow",
+        "VAV-3-03.Damper",
+        "VAV-3-03.Reheat",
+        "VAV-3-03.DAT"
+       ]
+      }
+     ]
+    }
+   ],
+   "roof": [
+    {
+     "zone": "AHU-1",
+     "name": "Air handler 1",
+     "rect": [
+      1,
+      2,
+      17,
+      6
+     ],
+     "height": 2.4,
+     "sensors": [
+      "AHU-1.SAT",
+      "AHU-1.MAT",
+      "AHU-1.RAT",
+      "AHU-1.DuctSP",
+      "AHU-1.FilterDP",
+      "AHU-1.SF",
+      "AHU-1.CHWV",
+      "AHU-1.HWV",
+      "AHU-1.OAD",
+      "AHU-1.SupplyFlow"
+     ]
+    },
+    {
+     "zone": "AHU-2",
+     "name": "Air handler 2",
+     "rect": [
+      20,
+      2,
+      17,
+      6
+     ],
+     "height": 2.4,
+     "sensors": [
+      "AHU-2.SAT",
+      "AHU-2.MAT",
+      "AHU-2.RAT",
+      "AHU-2.DuctSP",
+      "AHU-2.FilterDP",
+      "AHU-2.SF",
+      "AHU-2.CHWV",
+      "AHU-2.HWV",
+      "AHU-2.OAD",
+      "AHU-2.SupplyFlow"
+     ]
+    },
+    {
+     "zone": "CHILLER",
+     "name": "Chiller and chilled-water pump",
+     "rect": [
+      38,
+      9,
+      9,
+      7
+     ],
+     "height": 2.0,
+     "sensors": [
+      "CHW.CHWST",
+      "CHW.CHWRT",
+      "CHW.DP",
+      "CH-1.Power",
+      "CHWP-1.Speed"
+     ]
+    }
+   ]
+  }
+ ],
+ "site": [
+  {
+   "zone": "OUTDOOR",
+   "name": "Weather station",
+   "point": [
+    -10,
+    24
+   ],
+   "height": 6.0,
+   "sensors": [
+    "OAT",
+    "OA-RH"
+   ]
+  }
+ ]
+}

@@ -19,6 +19,10 @@ data/*
 data/sample/*
 !data/sample/synthetic_hvac_sample.csv
 !data/sample/building_layout.json
+!data/sample/hvac_system_sample.csv.gz
+!data/sample/hvac_system.json
+!data/sample/hvac_system_layout.json
+!data/sample/hvac_system_faults.json
 
 # Streamlit secrets (API keys) - never commit
 .streamlit/secrets.toml

@@ -1,0 +1,178 @@
+{
+ "_comment": "FICTIONAL HVAC system for the synthetic sample v3. Generic design, not a real building.",
+ "building": "BLDG-1",
+ "equipment": {
+  "WEATHER": {
+   "type": "Weather station",
+   "name": "Outdoor air",
+   "serves": [],
+   "fed_by": {}
+  },
+  "HW-PLANT": {
+   "type": "Hot-water plant",
+   "name": "Two gas boilers, one variable-speed pump",
+   "serves": [
+    "AHU-1",
+    "AHU-2",
+    "VAV-1-01",
+    "VAV-1-02",
+    "VAV-1-03",
+    "VAV-2-01",
+    "VAV-2-02",
+    "VAV-2-03",
+    "VAV-3-01",
+    "VAV-3-02",
+    "VAV-3-03"
+   ],
+   "fed_by": {}
+  },
+  "CHW-PLANT": {
+   "type": "Chilled-water plant",
+   "name": "Air-cooled chiller, one variable-speed pump",
+   "serves": [
+    "AHU-1",
+    "AHU-2"
+   ],
+   "fed_by": {}
+  },
+  "AHU-1": {
+   "type": "Air handling unit",
+   "name": "Air handler 1, floors 1-2, 10000 cfm, economizer, preheat and cooling coils",
+   "serves": [
+    "VAV-1-01",
+    "VAV-1-02",
+    "VAV-1-03",
+    "VAV-2-01",
+    "VAV-2-02",
+    "VAV-2-03"
+   ],
+   "fed_by": {
+    "chilled_water": "CHW-PLANT",
+    "hot_water": "HW-PLANT",
+    "outdoor_air": "WEATHER"
+   }
+  },
+  "AHU-2": {
+   "type": "Air handling unit",
+   "name": "Air handler 2, floor 3, 4800 cfm, economizer, preheat and cooling coils",
+   "serves": [
+    "VAV-3-01",
+    "VAV-3-02",
+    "VAV-3-03"
+   ],
+   "fed_by": {
+    "chilled_water": "CHW-PLANT",
+    "hot_water": "HW-PLANT",
+    "outdoor_air": "WEATHER"
+   }
+  },
+  "VAV-1-01": {
+   "type": "VAV box with hot-water reheat",
+   "name": "Lobby (floor 1, south)",
+   "serves": [
+    "zone 1-01"
+   ],
+   "fed_by": {
+    "air": "AHU-1",
+    "hot_water": "HW-PLANT"
+   },
+   "design_cfm": 1400
+  },
+  "VAV-1-02": {
+   "type": "VAV box with hot-water reheat",
+   "name": "Open office west (floor 1, west)",
+   "serves": [
+    "zone 1-02"
+   ],
+   "fed_by": {
+    "air": "AHU-1",
+    "hot_water": "HW-PLANT"
+   },
+   "design_cfm": 1600
+  },
+  "VAV-1-03": {
+   "type": "VAV box with hot-water reheat",
+   "name": "Training room (floor 1, east)",
+   "serves": [
+    "zone 1-03"
+   ],
+   "fed_by": {
+    "air": "AHU-1",
+    "hot_water": "HW-PLANT"
+   },
+   "design_cfm": 1200
+  },
+  "VAV-2-01": {
+   "type": "VAV box with hot-water reheat",
+   "name": "Open office south (floor 2, south)",
+   "serves": [
+    "zone 2-01"
+   ],
+   "fed_by": {
+    "air": "AHU-1",
+    "hot_water": "HW-PLANT"
+   },
+   "design_cfm": 1600
+  },
+  "VAV-2-02": {
+   "type": "VAV box with hot-water reheat",
+   "name": "Corner office west (floor 2, west)",
+   "serves": [
+    "zone 2-02"
+   ],
+   "fed_by": {
+    "air": "AHU-1",
+    "hot_water": "HW-PLANT"
+   },
+   "design_cfm": 700
+  },
+  "VAV-2-03": {
+   "type": "VAV box with hot-water reheat",
+   "name": "Conference room (floor 2, east)",
+   "serves": [
+    "zone 2-03"
+   ],
+   "fed_by": {
+    "air": "AHU-1",
+    "hot_water": "HW-PLANT"
+   },
+   "design_cfm": 1000
+  },
+  "VAV-3-01": {
+   "type": "VAV box with hot-water reheat",
+   "name": "Open office north (floor 3, north)",
+   "serves": [
+    "zone 3-01"
+   ],
+   "fed_by": {
+    "air": "AHU-2",
+    "hot_water": "HW-PLANT"
+   },
+   "design_cfm": 1500
+  },
+  "VAV-3-02": {
+   "type": "VAV box with hot-water reheat",
+   "name": "Open office south (floor 3, south)",
+   "serves": [
+    "zone 3-02"
+   ],
+   "fed_by": {
+    "air": "AHU-2",
+    "hot_water": "HW-PLANT"
+   },
+   "design_cfm": 1500
+  },
+  "VAV-3-03": {
+   "type": "VAV box with hot-water reheat",
+   "name": "Server and print room (floor 3, core)",
+   "serves": [
+    "zone 3-03"
+   ],
+   "fed_by": {
+    "air": "AHU-2",
+    "hot_water": "HW-PLANT"
+   },
+   "design_cfm": 900
+  }
+ }
+}

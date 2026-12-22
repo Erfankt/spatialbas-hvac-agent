@@ -29,6 +29,7 @@ from pathlib import Path
 
 import pandas as pd
 
+WEATHER_NOTES = ("cold front", "warm spell")         # calendar notes about weather, not about operation
 SAMPLE_TOPOLOGY_PATH = Path(__file__).resolve().parents[2] / "data" / "sample" / "hvac_system.json"
 
 
@@ -167,7 +168,9 @@ def check(sysm: System, equipment: str, start, end, V: pd.DataFrame, S: pd.DataF
         return V.loc[w, p] if p and p in V.columns else pd.Series(dtype=float)
 
     def spv(p):
-        return S.loc[w, p] if p and p in S.columns else pd.Series(dtype=float)
+        # A setpoint that never applied in this period (the chiller was off all
+        # along) has no column: no setpoint, so nothing to compare with.
+        return S.loc[w, p] if p and p in S.columns else pd.Series(float("nan"), index=V.loc[w].index)
 
     out: list[Finding] = []
 
@@ -236,7 +239,9 @@ def check(sysm: System, equipment: str, start, end, V: pd.DataFrame, S: pd.DataF
                                    f"({mat[off].median():.1f} °F) behaves like about {100 * frac:.0f} % outdoor air "
                                    f"for {_hours(off):.1f} h (damper or linkage)"))
         fan_all = V[col("supply_fan_speed")] if col("supply_fan_speed") in V.columns else None
-        if status is not None and fan_all is not None and not calendar_note:
+        # Weather explains warm rooms, not a fan that runs in an empty building.
+        planned = [n for n in calendar_note.split("; ") if n and n not in WEATHER_NOTES]
+        if status is not None and fan_all is not None and not planned:
             # Look at the whole off-schedule run that touches this episode, not
             # only the episode itself: an override can run all weekend.
             st = status.reindex(fan_all.index).ffill().fillna("occupied")

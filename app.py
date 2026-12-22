@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import inspect
 import io
-import math
 from datetime import datetime
 from pathlib import Path
 
@@ -20,9 +19,11 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from src import data_loader, evaluation, explain, preprocessing, validation
+from src import data_loader, explain, preprocessing, validation
 from src import diagram, explainers, ui
 from src import layout as layout_mod
+from src import live as live_mod
+from src import live_page
 from src import pipeline as pipeline_mod
 from src import seasonal as seasonal_mod
 from src.agent import guardrails as agent_guard
@@ -159,15 +160,21 @@ if (st.get_option("theme.primaryColor") or "").upper() != T["cobalt"]:
                        "project folder (`streamlit run app.py`) so "
                        "`.streamlit/config.toml` is found.")
 ui.show(ui.side_label("Data source"), st.sidebar)
+LIVE_SOURCE = "Live building (simulated)"
 SYSTEM_SAMPLE = "HVAC system simulation (bundled)"
 SIMPLE_SAMPLE = "Simple temperature sample (bundled)"
 source = st.sidebar.radio(
     "Data source",
-    [SYSTEM_SAMPLE, SIMPLE_SAMPLE, "Upload CSV"],
+    [LIVE_SOURCE, SYSTEM_SAMPLE, SIMPLE_SAMPLE, "Upload CSV"],
     label_visibility="collapsed",
 )
 SAMPLE_KEY = "system" if source == SYSTEM_SAMPLE else "simple"
-if source == SYSTEM_SAMPLE:
+LIVE = source == LIVE_SOURCE
+if LIVE:
+    st.sidebar.caption("An imaginary three-floor office that keeps running: "
+                       "new readings arrive every second and problems happen "
+                       "at random. Simulated, not a real building.")
+elif source == SYSTEM_SAMPLE:
     st.sidebar.caption("Simulated plant-to-zone HVAC system of an invented "
                        "three-floor office: boilers, chiller, two air "
                        "handlers, nine VAV boxes, 78 points, with planted "
@@ -176,6 +183,56 @@ elif source == SIMPLE_SAMPLE:
     st.sidebar.caption("Synthetic temperature readings with planted "
                        "anomalies, for demonstration only. Not a real "
                        "building (see data/README.md).")
+
+# ---------------------------------------------------------------------------
+# Sheets (tabs). Only the open sheet is drawn, so the app stays quick and the
+# title block can show which sheet is open. Older Streamlit versions fall
+# back to ordinary tabs that draw everything.
+# ---------------------------------------------------------------------------
+LAZY = "on_change" in inspect.signature(st.tabs).parameters
+OPEN_SHEETS = ((ui.LIVE_SHEET,) if LIVE else ()) + (ui.SHEETS if LAZY or not LIVE else ())
+LABELS = [f"`{n:02d}` {tab}" for n, tab, _, _ in OPEN_SHEETS]
+NUMBER = dict(zip(LABELS, (n for n, _, _, _ in OPEN_SHEETS)))
+LABEL_OF = {n: label for label, n in NUMBER.items()}
+TITLE = {n: title for n, _, title, _ in ui.SHEETS}
+PURPOSE = {n: purpose for n, _, _, purpose in ui.SHEETS}
+if st.session_state.get("sheet") not in LABELS:
+    st.session_state.pop("sheet", None)        # that sheet belongs to another data source
+
+# ---------------------------------------------------------------------------
+# Agent model: chosen on sheet 05, also used by the live building
+# ---------------------------------------------------------------------------
+AGENT_MODELS = {"Offline (scripted, no key)": "offline", "Claude (Anthropic)": "anthropic",
+                "OpenAI": "openai"}
+AGENT_AUDIT = Path(__file__).parent / "outputs" / "agent_audit_log.jsonl"
+for _key in ("agent_model", "agent_model_name", "agent_authority", "agent_use_cal", "agent_key",
+             "live_auto", "live_speed"):
+    # A widget on a sheet that is not drawn would forget its value.
+    if _key in st.session_state:
+        st.session_state[_key] = st.session_state[_key]
+
+
+def _agent_model(ss):
+    from src.agent.models import make_model
+    name = AGENT_MODELS[ss.get("agent_model", next(iter(AGENT_MODELS)))]
+    return make_model(name, ss.get("agent_key") or None, ss.get("agent_model_name") or None)
+
+
+if LIVE and st.session_state.get("sheet", LABELS[0]) == LABELS[0]:
+    # Sheet 00 runs on its own clock. The batch analysis below is skipped, so
+    # the page can redraw every second.
+    MAST.update(data=f"Live building {st.session_state.get('live_seed', 1)}", synthetic=True, period="Live",
+                sensors="48 of 48")
+    if LAZY:
+        live_tab = st.tabs(LABELS, key="sheet", on_change="rerun")[0]
+    else:
+        live_tab = st.container()              # no lazy tabs: this version shows sheet 00 alone
+    fill_masthead(0)
+    _choice = st.session_state.get("agent_model", next(iter(AGENT_MODELS)))
+    with live_tab:
+        live_page.render(lambda: _agent_model(st.session_state), _choice,
+                         AGENT_MODELS[_choice] != "offline", AGENT_AUDIT)
+    st.stop()
 
 file_bytes = None
 mapping_items = None
@@ -214,12 +271,19 @@ if source == "Upload CSV":
             mapping[field] = None if choice == NONE else choice
     mapping_items = tuple(sorted((k, v) for k, v in mapping.items() if v))
 
-if source != "Upload CSV":
+if LIVE:
+    LIVE_RUN = live_page.get_run()
+    MAST["data"], MAST["synthetic"] = f"Live building {LIVE_RUN.seed}", True
+    st.sidebar.caption(f"Waiting at **{LIVE_RUN.now:%a %b %d, %H:%M}**. These "
+                       "sheets show its last seven days; go back to sheet 00 "
+                       "to let it run.")
+elif source != "Upload CSV":
     MAST["data"] = "HVAC system sample" if source == SYSTEM_SAMPLE else "Sample dataset"
     MAST["synthetic"] = True
 
 try:
-    raw = cached_load(file_bytes, mapping_items, SAMPLE_KEY)
+    raw = (LIVE_RUN.frame(7).sort_values(["sensor_id", "timestamp"], ignore_index=True) if LIVE
+           else cached_load(file_bytes, mapping_items, SAMPLE_KEY))
 except FileNotFoundError as exc:
     st.error(str(exc))
     halt()
@@ -326,74 +390,89 @@ if not filtered.empty:
     MAST["period"] = (f"{_p0:%b %d} – {_p1:%b %d, %Y}" if _p0.year == _p1.year
                       else f"{_p0:%b %d, %Y} – {_p1:%b %d, %Y}")
 
-ui.show(ui.side_label("Settings"), st.sidebar)
-# ---- method parameters (documented assumptions, proposal §6.4) -------------
-with st.sidebar.expander("Method parameters", expanded=False):
-    st.caption("Thresholds are configurable assumptions, not universal HVAC "
-               "fault limits. Try a few values before trusting any single "
-               "setting.")
-    window = st.slider("Rolling window (observations)", 12, 288, 48, step=12,
-                       help="History each observation is compared against. "
-                            "At a 10-minute interval, 48 obs = 8 hours.")
-    z_threshold = st.slider("Baseline |z| threshold", 2.0, 6.0, 4.0, step=0.25)
-    seasonal_threshold = st.slider(
-        "Seasonal |z| threshold", 2.0, 6.0, 4.0, step=0.25,
-        help="How far, in robust spreads, a reading must sit from its usual "
-             "value for that time of the week to be flagged.")
-    contamination = st.select_slider(
-        "Isolation Forest contamination",
-        options=[0.002, 0.005, 0.01, 0.02, 0.05, 0.1], value=0.01,
-        help="Share of observations the model flags. The true anomaly "
-             "prevalence is unknown — this is not a fault rate.")
-    n_estimators = st.select_slider("Trees", options=[100, 200, 300, 500],
-                                    value=200)
+if LIVE:
+    # Each reading was judged once, when it arrived, so there is nothing to
+    # re-tune afterwards. These are the settings it was judged with.
+    window, min_periods, harmonics_per_day = live_mod.WINDOW, 12, seasonal_mod.DEFAULT_HARMONICS_PER_DAY
+    z_threshold, seasonal_threshold = live_mod.Z_THRESHOLD, live_mod.SEASONAL_THRESHOLD
+    contamination, n_estimators = live_mod.CONTAMINATION, live_mod.TREES
+else:
+    ui.show(ui.side_label("Settings"), st.sidebar)
+    # ---- method parameters (documented assumptions, proposal §6.4) -------------
+    with st.sidebar.expander("Method parameters", expanded=False):
+        st.caption("Thresholds are configurable assumptions, not universal HVAC "
+                   "fault limits. Try a few values before trusting any single "
+                   "setting.")
+        window = st.slider("Rolling window (observations)", 12, 288, 48, step=12,
+                           help="History each observation is compared against. "
+                                "At a 10-minute interval, 48 obs = 8 hours.")
+        z_threshold = st.slider("Baseline |z| threshold", 2.0, 6.0, 4.0, step=0.25)
+        seasonal_threshold = st.slider(
+            "Seasonal |z| threshold", 2.0, 6.0, 4.0, step=0.25,
+            help="How far, in robust spreads, a reading must sit from its usual "
+                 "value for that time of the week to be flagged.")
+        contamination = st.select_slider(
+            "Isolation Forest contamination",
+            options=[0.002, 0.005, 0.01, 0.02, 0.05, 0.1], value=0.01,
+            help="Share of observations the model flags. The true anomaly "
+                 "prevalence is unknown — this is not a fault rate.")
+        n_estimators = st.select_slider("Trees", options=[100, 200, 300, 500],
+                                        value=200)
 
-# Rarely changed: kept out of the main settings so they stay simple.
-with st.sidebar.expander("Advanced", expanded=False):
-    min_periods = st.slider(
-        "Minimum history (readings)", 4, 48, 12,
-        help="How many earlier readings a sensor needs before the app judges "
-             "a new one. With too few, the average and spread are unreliable "
-             "and normal readings get flagged. Earlier readings are shown but "
-             "not scored (never filled in). 12 readings = 2 hours at 10-minute "
-             "spacing.")
-    st.caption("The default works for 10-minute data. Lower starts scoring "
-               "sooner but risks false alarms at the start of each sensor's "
-               "data; higher is safer but leaves more readings unscored.")
-    harmonics_per_day = st.slider(
-        "Seasonal detail (harmonics per day)", 1, 8, 3,
-        help="How sharp a daily shape the routine can draw. 3 means cycles "
-             "down to 8 hours; higher follows sharper schedule switches but "
-             "can start to fit noise.")
+    # Rarely changed: kept out of the main settings so they stay simple.
+    with st.sidebar.expander("Advanced", expanded=False):
+        min_periods = st.slider(
+            "Minimum history (readings)", 4, 48, 12,
+            help="How many earlier readings a sensor needs before the app judges "
+                 "a new one. With too few, the average and spread are unreliable "
+                 "and normal readings get flagged. Earlier readings are shown but "
+                 "not scored (never filled in). 12 readings = 2 hours at 10-minute "
+                 "spacing.")
+        st.caption("The default works for 10-minute data. Lower starts scoring "
+                   "sooner but risks false alarms at the start of each sensor's "
+                   "data; higher is safer but leaves more readings unscored.")
+        harmonics_per_day = st.slider(
+            "Seasonal detail (harmonics per day)", 1, 8, 3,
+            help="How sharp a daily shape the routine can draw. 3 means cycles "
+                 "down to 8 hours; higher follows sharper schedule switches but "
+                 "can start to fit noise.")
 
 if filtered.empty:
     st.warning("No observations match the current filters.")
     halt()
 
-# Probe a slice of every stream so per-stream features (e.g. setpoint
-# deviation) are offered whenever any sensor supports them.
-probe_rows = filtered.groupby("sensor_id", sort=False).head(200)
-probe = preprocessing.build_features(
-    preprocessing.prepare(probe_rows).df, window=window,
-    min_periods=min_periods)
-# The leftover only exists after the seasonal step, so the probe cannot
-# see it; it is always offered.
-_probe_feats = set(preprocessing.available_features(probe)) | {"seasonal_resid"}
-feature_options = [f for f in preprocessing.CANDIDATE_FEATURES
-                   if f in _probe_feats]
-default_feats = list(feature_options)
-with st.sidebar.expander("Isolation Forest features", expanded=False):
-    features = st.multiselect("Features", feature_options,
-                              default=default_feats,
-                              help="Only features present in this dataset are "
-                                   "offered (proposal §6.3).")
-if not features:
-    st.warning("Select at least one Isolation Forest feature.")
-    halt()
+if LIVE:
+    features = list(preprocessing.CANDIDATE_FEATURES)
+    result = {"df": filtered.reset_index(drop=True), "prep_log": [], "notes": [
+        "Live building: every reading was judged when it arrived, using only the four weeks before it."],
+        "counts": {k: int(filtered[c].sum()) for k, c in (
+            ("constant", "flatline_flag"), ("seasonal", "seasonal_flag"), ("zscore", "baseline_flag"),
+            ("iforest", "if_flag"))}, "iforest": {"features": features}}
+else:
+    # Probe a slice of every stream so per-stream features (e.g. setpoint
+    # deviation) are offered whenever any sensor supports them.
+    probe_rows = filtered.groupby("sensor_id", sort=False).head(200)
+    probe = preprocessing.build_features(
+        preprocessing.prepare(probe_rows).df, window=window,
+        min_periods=min_periods)
+    # The leftover only exists after the seasonal step, so the probe cannot
+    # see it; it is always offered.
+    _probe_feats = set(preprocessing.available_features(probe)) | {"seasonal_resid"}
+    feature_options = [f for f in preprocessing.CANDIDATE_FEATURES
+                       if f in _probe_feats]
+    default_feats = list(feature_options)
+    with st.sidebar.expander("Isolation Forest features", expanded=False):
+        features = st.multiselect("Features", feature_options,
+                                  default=default_feats,
+                                  help="Only features present in this dataset are "
+                                       "offered (proposal §6.3).")
+    if not features:
+        st.warning("Select at least one Isolation Forest feature.")
+        halt()
 
-result = cached_pipeline(filtered, window, min_periods, z_threshold,
-                         contamination, n_estimators, tuple(features),
-                         seasonal_threshold, harmonics_per_day)
+    result = cached_pipeline(filtered, window, min_periods, z_threshold,
+                             contamination, n_estimators, tuple(features),
+                             seasonal_threshold, harmonics_per_day)
 df = result["df"]
 unit = ""
 if "unit" in df.columns and df["unit"].notna().any():
@@ -432,11 +511,6 @@ LOCS = _locations(df)
 # title block can show which sheet is open. Older Streamlit versions fall
 # back to ordinary tabs that draw everything.
 # ---------------------------------------------------------------------------
-LABELS = [f"`{n:02d}` {tab}" for n, tab, _, _ in ui.SHEETS]
-TITLE = {n: title for n, _, title, _ in ui.SHEETS}
-PURPOSE = {n: purpose for n, _, _, purpose in ui.SHEETS}
-LAZY = "on_change" in inspect.signature(st.tabs).parameters
-
 # A widget on a sheet that is not drawn would forget its value; writing the
 # value back keeps it for the next visit.
 for _key in ("plot_sensor", "how_method2", "how_sensor", "flag_methods",
@@ -465,17 +539,17 @@ def open_sensor(sensor_id: str, when: str | None = None) -> None:
     else:
         st.session_state.pop("trend_focus", None)
     if LAZY:
-        st.session_state["sheet"] = LABELS[2]
+        st.session_state["sheet"] = LABEL_OF[3]
 
 
 if LAZY:
     tabs = st.tabs(LABELS, key="sheet", on_change="rerun")
     _open = st.session_state.get("sheet")
-    fill_masthead(LABELS.index(_open) + 1 if _open in LABELS else 1)
+    fill_masthead(NUMBER.get(_open, OPEN_SHEETS[0][0]))
 else:
     tabs = st.tabs(LABELS)
     fill_masthead()
-tab_quality, tab_how, tab_detect, tab_about, tab_agent = tabs
+tab_quality, tab_how, tab_detect, tab_about, tab_agent = tabs[-5:]
 
 
 def is_open(tab) -> bool:
@@ -1143,7 +1217,7 @@ def load_building_model():
     else a schematic from the building/floor/zone names, else None."""
     all_ids = raw["sensor_id"].astype(str).unique()
     bim = None
-    lay_path = (layout_mod.SYSTEM_LAYOUT_PATH if source == SYSTEM_SAMPLE
+    lay_path = (layout_mod.SYSTEM_LAYOUT_PATH if source in (SYSTEM_SAMPLE, LIVE_SOURCE)
                 else layout_mod.SAMPLE_LAYOUT_PATH)
     if is_sample and lay_path.exists():
         bim = layout_mod.load_layout(lay_path)
@@ -1314,7 +1388,8 @@ GENERAL_NOTES = [
     "constant-window check instead.",
     "The seasonal baseline fits each sensor's routine on the whole selected "
     "period, so it uses readings after the one being judged: it suits looking "
-    "back over history, not live alerting. Sharp schedule switches are drawn "
+    "back over history. The live building on sheet 00 is different: there the "
+    "routine comes only from the four weeks before each reading. Sharp schedule switches are drawn "
     "as smooth curves, so readings right at a switch can be flagged; a "
     "changed schedule (holidays, a new season) also shows up as residuals.",
     "Because the steps are layered, the later steps inherit the seasonal "
@@ -1411,9 +1486,6 @@ AGENT_PROMPTS = (
     ("Explain a step", "Explain the seasonal baseline."),
     ("Triage rules", "What are the triage rules?"),
 )
-AGENT_MODELS = {"Offline (scripted, no key)": "offline", "Claude (Anthropic)": "anthropic",
-                "OpenAI": "openai"}
-AGENT_AUDIT = Path(__file__).parent / "outputs" / "agent_audit_log.jsonl"
 CAL_COLS = ["start", "end", "building", "note"]
 
 
@@ -1448,15 +1520,9 @@ def _agent_context(ss) -> AgentContext:
         extra["end"] = pd.to_datetime(extra["end"].fillna(extra["start"]))
         extra["building"] = extra["building"].fillna("ALL").replace("", "ALL")
     cal = pd.concat([base, extra[CAL_COLS]], ignore_index=True) if len(extra) else base
-    topo = agent_system.load_topology() if source == SYSTEM_SAMPLE else None
+    topo = agent_system.load_topology() if source in (SYSTEM_SAMPLE, LIVE_SOURCE) else None
     eps, cal = cached_triage(vis, cal, topo)
     return AgentContext(vis, eps, cal, result["counts"], ss["agent_queue"], ss["agent_dismissed"], topo)
-
-
-def _agent_model(ss):
-    from src.agent.models import make_model
-    name = AGENT_MODELS[ss.get("agent_model", next(iter(AGENT_MODELS)))]
-    return make_model(name, ss.get("agent_key") or None, ss.get("agent_model_name") or None)
 
 
 def _ask_agent(prompt: str) -> None:

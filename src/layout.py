@@ -215,6 +215,9 @@ def building_figure(
     font: str | None = None,
     mono: str | None = None,
     plain: bool = False,
+    alarms: dict[str, tuple[str, int]] | None = None,
+    zone_text: dict[str, str] | None = None,
+    hot: set[str] | None = None,
 ) -> go.Figure:
     """The exploded isometric campus with one clickable marker per sensor.
 
@@ -230,12 +233,27 @@ def building_figure(
     ``plain=True`` draws a read-only picture for general orientation: every
     sensor is one neutral marker, there is no flag-count color bar, and the
     hover text gives only the sensor and its place (no "click" hint).
+
+    For the live building: ``alarms`` maps a zone to (alarm id, priority) and
+    tints that room or unit, with the id written on it so color is never the
+    only sign; ``zone_text`` replaces a group's label (a room with its current
+    temperature); ``hot`` sensors, flagged in the last hour, get a filled dot.
     """
     flag_counts = flag_counts or {}
+    alarms, hot = alarms or {}, hot or set()
+
+    def tint(zone, normal):
+        """Alarm fill and outline for a zone, or its normal look."""
+        if zone not in alarms:
+            return normal, c["line"], None
+        strong = alarms[zone][1] <= 2
+        return _rgba(c["alarm"], 0.34 if strong else 0.12), c["alarm"], 2.6 if strong else 1.6
+
     c = {"ink": "#0F1B2D", "ink2": "#46556A", "muted": "#5F6C7D",
          "ref": "#8794A5", "line": "#8FA0B5", "plate": "#E6EBF1",
          "side": "#CDD6E0", "front": "#DAE1EA", "room": "#FFFFFF",
          "glass": "#46556A", "pick": "#123A8C", "site": "#F4F6F9",
+         "alarm": "#B3261E", "hot": "#2A78D6",
          **(colors or {})}
     ramp = tuple(ramp or ("#86B6EF", "#5598E7", "#2A78D6", "#1C5CAB", "#0D366B"))
     scale = [[i / (len(ramp) - 1), col] for i, col in enumerate(ramp)]
@@ -271,11 +289,15 @@ def building_figure(
             for r in f.get("rooms", []):
                 x, y, w, d = r["rect"]
                 hit = sel_place == (b["id"], f["id"], r["zone"])
-                fill = _rgba(c["pick"], 0.14) if hit else c["room"]
+                fill, edge, width = tint(r["zone"], _rgba(c["pick"], 0.14) if hit else c["room"])
                 hover = f"{b['id']} · floor {f['id']} · {r.get('name', r['zone'])} ({r['zone']})"
                 traces.append(_poly([(ox + x, oy + y, z), (ox + x + w, oy + y, z),
                                      (ox + x + w, oy + y + d, z), (ox + x, oy + y + d, z)],
-                                    fill, c["line"], width=1.6 if hit else 1.0, hover=hover))
+                                    fill, edge, width=width or (1.6 if hit else 1.0), hover=hover))
+                if r["zone"] in alarms and not zone_text:
+                    lx, ly = project(ox + x + w / 2, oy + y + d - 2.4, z)
+                    labels.append(dict(x=lx, y=ly, text=f"<b>{alarms[r['zone']][0]}</b>",
+                                       font=dict(color=c["alarm"], size=13, family=font)))
             # Faint back walls give each floor its height.
             wall = _rgba(c["glass"], 0.04)
             traces.append(_poly([(ox, oy, z), (ox + bw, oy, z), (ox + bw, oy, z + fh), (ox, oy, z + fh)],
@@ -293,9 +315,13 @@ def building_figure(
         for r in b.get("roof", []):
             x, y, w, d = r["rect"]
             hit = sel_place == (b["id"], "roof", r["zone"])
-            top = _rgba(c["pick"], 0.18) if hit else c["room"]
+            top, edge, _ = tint(r["zone"], _rgba(c["pick"], 0.18) if hit else c["room"])
+            if r["zone"] in alarms and not zone_text:
+                lx, ly = project(ox + x + w / 2, oy + y + d, roof_z + r.get("height", 2.0) / 2)
+                labels.append(dict(x=lx, y=ly, text=f"<b>{alarms[r['zone']][0]}</b>",
+                                   font=dict(color=c["alarm"], size=13, family=font)))
             traces += _box(ox + x, oy + y, roof_z, w, d, r.get("height", 2.0), top, c["side"],
-                           c["front"], c["line"], hover=f"{b['id']} · roof · {r.get('name', r['zone'])}")
+                           c["front"], edge, hover=f"{b['id']} · roof · {r.get('name', r['zone'])}")
         tx, ty = project(ox + bw, oy + bd, -PLATE)
         labels.append(dict(x=tx, y=ty, text=f"<b>{b['id']}</b>", xanchor="left",
                            yanchor="top", xshift=6, yshift=-4))
@@ -320,9 +346,21 @@ def building_figure(
         first = mid.groupby(key).transform("min") == mid
         first &= ~first.groupby(key).cumsum().gt(1)
         pos["label"] = [z if f else "" for z, f in zip(pos["zone"].astype(str), first)]
+        if zone_text:
+            # Live values: one readable tag above each group instead of a label among the dots.
+            pos["label"] = ""
+            for _, grp in pos.groupby(key):
+                zone = str(grp["zone"].iloc[0])
+                if zone in zone_text:
+                    tag, ink = zone_text[zone], c["ink"]
+                    if zone in alarms:
+                        tag, ink = f"<b>{alarms[zone][0]}</b> · {tag}", c["alarm"]
+                    labels.append(dict(x=grp["sx"].mean(), y=grp["sy"].max(), text=tag, yshift=13, name=zone,
+                                       bgcolor="rgba(255,255,255,0.86)", borderpad=1,
+                                       font=dict(color=ink, size=12, family=mono)))
     else:
         pos = pos.assign(label=pos["sensor_id"])
-    dot = 11 if crowded else 17
+    dot = (9 if zone_text else 11) if crowded else 17
     avail = set(pos["sensor_id"]) if available is None else set(available)
     off = pos[~pos["sensor_id"].isin(avail)]
     on = pos[pos["sensor_id"].isin(avail)].copy()
@@ -339,7 +377,9 @@ def building_figure(
         on["flags"] = [int(flag_counts.get(s, 0)) for s in on["sensor_id"]]
         cmax = max(1, int(on["flags"].max()))
         if plain:
-            marker = dict(size=dot - 2, color=c["ink2"], line=dict(width=1.5, color="#FFFFFF"))
+            lit = [s in hot for s in on["sensor_id"]]
+            marker = dict(size=dot - 2, line=dict(width=1.5, color="#FFFFFF"),
+                          color=[c["hot"] if x else c["ink2"] for x in lit] if hot else c["ink2"])
             hover = ("<b>%{customdata[0]}</b><br>%{customdata[1]} · floor "
                      "%{customdata[2]} · %{customdata[4]}<extra></extra>")
         else:
@@ -372,7 +412,7 @@ def building_figure(
 
     fig = go.Figure(traces)
     for a in labels:
-        fig.add_annotation(showarrow=False, font=dict(color=c["ink2"], size=12, family=font), **a)
+        fig.add_annotation(**{"showarrow": False, "font": dict(color=c["ink2"], size=12, family=font), **a})
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1)
     fig.update_layout(height=height, margin=dict(l=10, r=10, t=10, b=10),

@@ -74,6 +74,9 @@ CATEGORIES = {
     "recurring": ("Recurs at the same time most days, probably routine", None,
                   "The same equipment is flagged at about this time on several days: a normal routine "
                   "the baseline does not capture. Review only if it is new."),
+    "shared": ("Many rooms changed together, probably weather or schedule", None,
+               "Unclear flags on at least five pieces of equipment at the same time. One cause for all, "
+               "such as weather the calendar does not list, is more likely than five separate faults."),
     "minor": ("Small isolated flag, probably noise", None,
               "One or two readings, small change, neighbors normal."),
 }
@@ -117,7 +120,9 @@ def calendar_from_data(df: pd.DataFrame) -> pd.DataFrame:
         for _, part in g.groupby(breaks.cumsum()):
             rows.append({"start": part["timestamp"].min(), "end": part["timestamp"].max(),
                          "building": str(bldg), "note": str(note)})
-    return pd.DataFrame(rows).sort_values("start").reset_index(drop=True)
+    # The chosen dates can hold no notes at all; keep the columns either way.
+    return (pd.DataFrame(rows, columns=["start", "end", "building", "note"])
+            .sort_values("start").reset_index(drop=True))
 
 
 def _calendar_hits(cal: pd.DataFrame, building: str, start, end) -> list[str]:
@@ -444,7 +449,8 @@ def classify(ep: pd.Series) -> tuple[str, str]:
         return "event", f"R4: calendar lists '{ep['calendar']}', and " + (
             f"{ep['neighbors_flagged']} were flagged at the same time." if not alone else "this is the outdoor sensor.")
     # R5: a long episode on one sensor alone, nearly always on one side of its usual value.
-    if (alone and ep["kind"] != "outdoor" and ep["duration_h"] >= LONG_EPISODE.total_seconds() / 3600
+    #     (Plant points follow the weather and have no peers, so "alone" says nothing there.)
+    if (alone and ep["kind"] != "outdoor" and not ep.get("weather_driven") and ep["duration_h"] >= LONG_EPISODE.total_seconds() / 3600
             and ep["one_sided_share"] >= 0.8):
         side = "above" if ep["value_max"] > (ep["usual_value"] or ep["value_max"]) else "below"
         return "sensor_drift", (f"R5: {ep['duration_h']} h on this sensor alone, {int(ep['one_sided_share'] * 100)} % "
@@ -474,6 +480,7 @@ RULES = [
     "R7 minor: one to three readings, small change.",
     "R8 linked effect (system data): at the same time as a root cause on the same or connected equipment "
     "(air or water path); listed, not queued.",
+    "R11 shared (live building only): unclear episodes on five or more pieces of equipment at the same time.",
     "R10 recurring (system data): an unclear episode at the same time of day on 3+ other days.",
 ]
 

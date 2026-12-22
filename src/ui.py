@@ -38,6 +38,7 @@ T = {
     "sky": "#9EC5F4",      # labels on cobalt          5.9:1 on cobalt
     "line": "#2B3A4F",     # the measurement trace
     "ref": "#8794A5",      # setpoints and reference lines
+    "alarm": "#B3261E",    # an active alarm on the live sheet, always with its number   6.5:1 on white
     "band": "rgba(70,85,106,0.10)",   # usual range behind a trend
     "shade": "rgba(70,85,106,0.06)",  # context spans
 }
@@ -99,6 +100,10 @@ SHEETS = (
      "drafts the review queue. A person approves anything that hides an alert."),
 )
 SHEET_COUNT = len(SHEETS)
+# The cover sheet, shown only while the live building is the data source.
+LIVE_SHEET = (0, "Live", "Live building",
+              "An imaginary building that keeps running. New readings arrive every second, things break without "
+              "warning, and the app has to notice.")
 
 REVISIONS = (
     ("A", "Nov 8, 2026", "First issue: rolling z-score, Isolation Forest, "
@@ -113,6 +118,8 @@ REVISIONS = (
     ("G", "Dec 11, 2026", "HVAC system simulation (plant to zones, 78 points) as the default sample; "
                           "commands kept as context; equipment checks and root-cause linking in the "
                           "agent's triage; system model view."),
+    ("H", "Dec 22, 2026", "Sheet 00: the live building. Simulated readings arrive one after another, problems happen "
+                          "at random, and detection uses only the past."),
 )
 REV = REVISIONS[-1][0]
 
@@ -160,7 +167,7 @@ DESIGN_BASIS = (
 # ---------------------------------------------------------------------------
 def _root() -> str:
     names = {"canvas", "surface", "tint", "ink", "ink2", "muted", "rule",
-             "rule2", "grid", "cobalt", "link", "sky", "line", "ref"}
+             "rule2", "grid", "cobalt", "link", "sky", "line", "ref", "alarm"}
     pairs = [f"--sb-{k}:{v}" for k, v in T.items() if k in names]
     pairs += [f"--sb-s{s.n}:{s.color}" for s in STEPS]
     pairs += [f"--sb-sans:{SANS}", f"--sb-cond:{COND}", f"--sb-mono:{MONO}"]
@@ -314,6 +321,19 @@ _CSS = r"""
 .sb-row .ct small{display:block;font-weight:400;font-size:11.5px;color:var(--sb-muted)}
 .sb-seg{display:flex;gap:2px;height:10px;width:100%}
 .sb-seg i{display:block;height:100%;border-radius:2px;min-width:3px}
+.sb-alarms{display:grid;font-family:var(--sb-sans)}
+.sb-alarm{display:grid;grid-template-columns:46px 1fr auto;gap:2px 10px;padding:9px 0 9px 10px;
+  border-top:1px solid var(--sb-rule);border-left:4px solid transparent}
+.sb-alarm:first-child{border-top:0}
+.sb-alarm .a{font-family:var(--sb-mono);font-size:13.5px;font-weight:500;color:var(--sb-ink2)}
+.sb-alarm .t{font-weight:600;font-size:14px;color:var(--sb-ink);line-height:1.35}
+.sb-alarm .w{grid-column:2 / -1;font-size:12.5px;color:var(--sb-ink2);line-height:1.4}
+.sb-alarm .st{font-family:var(--sb-cond);font-weight:600;font-size:11px;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--sb-muted);white-space:nowrap;padding-top:2px}
+.sb-alarm.on{border-left-color:var(--sb-alarm)}
+.sb-alarm.on .a,.sb-alarm.on .st{color:var(--sb-alarm)}
+.sb-alarm.low{border-left-color:var(--sb-ref)}
+.sb-alarm.past .t{font-weight:500;color:var(--sb-ink2)}
 .sb-row .bd{font-size:12px;color:var(--sb-ink2);margin-top:4px;line-height:1.35}
 @media (max-width:700px){.sb-row{grid-template-columns:1fr auto}.sb-row .mid{grid-column:1 / -1;grid-row:2}}
 
@@ -462,7 +482,7 @@ def title_block(project: str, data: str, period: str, sensors: str,
     stamp_html = ('<span class="sb-tbstamp" title="Synthetic readings with '
                   'planted anomalies, not a real building">Synthetic</span>'
                   if synthetic else "")
-    sheet_html = (f'{sheet:02d}<small>/{SHEET_COUNT:02d}</small>' if sheet
+    sheet_html = (f'{sheet:02d}<small>/{SHEET_COUNT:02d}</small>' if sheet is not None
                   else f'{SHEET_COUNT:02d}<small> sheets</small>')
     return (
         '<div class="sb-tb" role="banner">'
@@ -601,6 +621,19 @@ def review_row(sensor: str, location: str, parts: list[tuple[Step, int]],
         f'<div class="mid">{seg_bar(parts, scale_max)}<div class="bd">{esc(breakdown)}</div></div>'
         f'<div class="ct">{total:,}<small>flagged</small></div>'
         '</div>')
+
+
+def alarm_rows(items: list[dict]) -> str:
+    """The alarm list. Each item: aid, title, where, state ("active", "cleared"
+    or "explained") and strong (priority 1 or 2)."""
+    words = {"active": "Active", "cleared": "Quiet now", "explained": "Explained"}
+    rows = []
+    for a in items:
+        cls = ("on" if a["strong"] else "low") if a["state"] == "active" else "past"
+        rows.append(f'<div class="sb-alarm {cls}"><span class="a">{esc(a["aid"])}</span>'
+                    f'<span class="t">{esc(a["title"])}</span><span class="st">{words[a["state"]]}</span>'
+                    f'<span class="w">{fmt(a["where"])}</span></div>')
+    return f'<div class="sb-alarms" role="list">{"".join(rows)}</div>'
 
 
 def step_line(step: Step, title: str, sub: str = "") -> str:

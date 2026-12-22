@@ -57,6 +57,31 @@ python scripts/agent_evals.py      # grades the agent against the injected anoma
 python scripts/agent_evals.py --sample system
 ```
 
+## Sheet 00: the live building
+
+Choose **Live building (simulated)** as the data source (the default). An
+imaginary three-floor office keeps running: every second brings 15 minutes of
+new readings from 78 points, and things break at random. The app has to notice.
+
+- **It is a simulation.** No real building is connected. "Live" means the
+  readings arrive one after another, faster than a real clock.
+- **Connected, not random, numbers.** Weather and people drive the rooms, and
+  the rooms drive the machines (`src/simulator.py`, the same physics as the
+  bundled sample). Only the noise, the weather and the problems are random.
+- **Only the past is used.** The app first learns four normal weeks. After that
+  every reading is judged once, when it arrives (`src/live.py`). The bundled
+  samples are different: they are analyzed looking back.
+- **The answers are hidden.** What really broke is kept apart from the readings.
+  *Show the answers* compares it with the alarms.
+- **Runs can be repeated.** A building number fixes the weather, the noise and
+  the surprises. Readings and answers can be saved as CSV.
+- **The agent** looks at the alarm on screen. The scripted agent is free; with a
+  paid model, automatic looks are off until you switch them on (at most 20).
+
+The building waits while another sheet is open; those sheets then show its last
+seven days. The alarm rules were written for a similar simulated building, so
+results here say little about a real one.
+
 ## What the dashboard does
 
 The app reads like a set of drawings: a title block across the top (data

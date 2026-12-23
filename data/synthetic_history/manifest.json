@@ -1,0 +1,119 @@
+{
+ "what": "SYNTHETIC readings of an imaginary three-floor office. Not measured in any real building.",
+ "building_number": 1,
+ "version": 1,
+ "made_by": "scripts/build_history.py",
+ "first_reading": "2025-12-23 00:00",
+ "last_reading": "2026-12-22 23:45",
+ "basepoint": "2026-12-23 00:00",
+ "minutes_between_readings": 15,
+ "clock": "local standard time all year, no daylight saving",
+ "days": 365,
+ "points": 78,
+ "readings": 2733120,
+ "status_values": [
+  "occupied",
+  "startup",
+  "unoccupied"
+ ],
+ "files": [
+  {
+   "file": "readings_2025-12.csv.gz",
+   "first_day": "2025-12-23",
+   "last_day": "2025-12-31",
+   "readings": 67392,
+   "csv_sha256": "c12dc3febdf6b26a5d0e7781a57d65fd03c73a634412741b29fa7957c412b186"
+  },
+  {
+   "file": "readings_2026-01.csv.gz",
+   "first_day": "2026-01-01",
+   "last_day": "2026-01-31",
+   "readings": 232128,
+   "csv_sha256": "e6581a3bb6a6aae174ffd2a8856441972d28ec0fbd145c213556b87a2f2bb378"
+  },
+  {
+   "file": "readings_2026-02.csv.gz",
+   "first_day": "2026-02-01",
+   "last_day": "2026-02-28",
+   "readings": 209664,
+   "csv_sha256": "7e5dec855c07469241cbfdb86a9d455fb6f55ff721a26368b0a7afe592c27117"
+  },
+  {
+   "file": "readings_2026-03.csv.gz",
+   "first_day": "2026-03-01",
+   "last_day": "2026-03-31",
+   "readings": 232128,
+   "csv_sha256": "c474bd71aca9c0a0fab580be20cada0caba9f435bfb79db04b6ced72b2d6bc83"
+  },
+  {
+   "file": "readings_2026-04.csv.gz",
+   "first_day": "2026-04-01",
+   "last_day": "2026-04-30",
+   "readings": 224640,
+   "csv_sha256": "4f55b93ec2fa5c6a65bd175e7e8c726fb8ac62743d40c11454c2c4cc7c9504c3"
+  },
+  {
+   "file": "readings_2026-05.csv.gz",
+   "first_day": "2026-05-01",
+   "last_day": "2026-05-31",
+   "readings": 232128,
+   "csv_sha256": "8febce9a09c1403a1f9ca5f189b2b9f70373def7f39e43634877fe03b5142ad4"
+  },
+  {
+   "file": "readings_2026-06.csv.gz",
+   "first_day": "2026-06-01",
+   "last_day": "2026-06-30",
+   "readings": 224640,
+   "csv_sha256": "b3ed35dd0df42714b0a57a26764fa2d0ee62985a6e5ce73238811b7d098bd788"
+  },
+  {
+   "file": "readings_2026-07.csv.gz",
+   "first_day": "2026-07-01",
+   "last_day": "2026-07-31",
+   "readings": 232128,
+   "csv_sha256": "578412e76fb486e17b0178f1f397c404a16295fcbed4ce8f22f6c2d9c8700546"
+  },
+  {
+   "file": "readings_2026-08.csv.gz",
+   "first_day": "2026-08-01",
+   "last_day": "2026-08-31",
+   "readings": 232128,
+   "csv_sha256": "f3bac146d5b461a01f799fd2975486d7949d5bcaf5a0c5962ef91a38dc1b3c00"
+  },
+  {
+   "file": "readings_2026-09.csv.gz",
+   "first_day": "2026-09-01",
+   "last_day": "2026-09-30",
+   "readings": 224640,
+   "csv_sha256": "4a225c568f91b1a6d430445daaeb14c3044c376ba8eb3b6ce032b9a0ebd13179"
+  },
+  {
+   "file": "readings_2026-10.csv.gz",
+   "first_day": "2026-10-01",
+   "last_day": "2026-10-31",
+   "readings": 232128,
+   "csv_sha256": "7f69f47b1525fcbb0ed6e85145f380be80006f6ae3b8ccee721d1bb6ee3e2bd7"
+  },
+  {
+   "file": "readings_2026-11.csv.gz",
+   "first_day": "2026-11-01",
+   "last_day": "2026-11-30",
+   "readings": 224640,
+   "csv_sha256": "500cac45cf45ad3b594aac432b94433d96e18d1d68a2901f5b37bf29e69559a7"
+  },
+  {
+   "file": "readings_2026-12.csv.gz",
+   "first_day": "2026-12-01",
+   "last_day": "2026-12-22",
+   "readings": 164736,
+   "csv_sha256": "4433e6bf58fc4c7f8e2387a4b1c6f0db51027084a4daaf4050d13b2792ea75ff"
+  }
+ ],
+ "other_files": {
+  "points.csv": "a480026421fcbba7f6a84e202fb0361e685eecfb01e8d33abdf759898e835398",
+  "calendar.csv": "2ebb643b392ac56f0dbce3bab407bcb42402134b9db8e897e93430e773ca1435",
+  "answers/problems.csv": "f076cfed21e73217e8e6868b97cf9c5e98f4ecf0ffcba94642df3727d52021a6",
+  "answers/state_at_basepoint.json": "ee3cb842369cd33d1791dab2e82a2e4c6ebed1518a2a5843e9ad4673413dd67b"
+ },
+ "answers": "answers/ holds what really went wrong. Never show it to the agent."
+}

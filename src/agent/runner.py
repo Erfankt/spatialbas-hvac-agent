@@ -67,6 +67,10 @@ class Runner:
                 self._audit(event="guardrail_tripped", guardrail=name, input=user_input)
                 return RunResult(reason, "guardrail_tripped", [], history)
 
+        # A model's own output items matter only inside one run, and another model or
+        # another key may not be able to read them.
+        for m in history:
+            m.pop("raw", None)
         history.append({"role": "user", "content": user_input})
         steps: list[Step] = []
         errors = 0
@@ -78,7 +82,8 @@ class Runner:
                 self._audit(event="final_answer", turns=turn, claims_corrected=corrected)
                 return RunResult(text, "completed", steps, history, corrected)
             history.append({"role": "assistant", "content": decision.text,
-                            "tool_calls": decision.tool_calls})
+                            "tool_calls": decision.tool_calls,
+                            **({"raw": decision.raw} if decision.raw else {})})
             for call in decision.tool_calls:
                 step = self._execute(agent, call)
                 steps.append(step)

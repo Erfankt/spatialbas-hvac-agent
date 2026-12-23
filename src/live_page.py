@@ -157,6 +157,7 @@ def investigate(run: live.LiveRun, alarm: live.Alarm, make_model, model_label: s
     """Let the review agent look at an alarm with its tools. Advice only."""
     from .agent import guardrails
     from .agent.agents import build_agent
+    from .agent.models import explain_error
     from .agent.runner import Runner
     from .agent.tools import Context
 
@@ -172,7 +173,7 @@ def investigate(run: live.LiveRun, alarm: live.Alarm, make_model, model_label: s
         res = Runner(make_model(), ctx, guardrails.ApprovalGate("no"), audit_path=audit).run(agent, question)
         alarm.finding = dict(text=res.final_output, steps=[s.tool for s in res.steps], model=model_label)
     except Exception as exc:  # noqa: BLE001 - a missing key or an API error is shown, not raised
-        alarm.finding = dict(text=f"The agent could not look at this: {exc}", steps=[], model=model_label)
+        alarm.finding = dict(text=f"The agent could not look at this. {explain_error(exc)}", steps=[], model=model_label)
 
 
 def telling_point(a: live.Alarm) -> str:
@@ -344,7 +345,8 @@ def render(make_model, model_label: str, paid: bool, audit) -> None:
     run = get_run()
     ss.setdefault("live_playing", True)
     ss.setdefault("live_speed", next(iter(SPEEDS)))
-    ss.setdefault("live_auto", not paid)
+    if ss.get("live_paid") != paid:             # never carry automatic looks over to a paid model
+        ss["live_paid"], ss["live_auto"] = paid, not paid
     playing = ss["live_playing"]
     if ss.get("live_skip"):
         steps = ss.pop("live_skip")

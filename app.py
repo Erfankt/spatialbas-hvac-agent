@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import inspect
 import io
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -202,11 +203,12 @@ if st.session_state.get("sheet") not in LABELS:
 # ---------------------------------------------------------------------------
 # Agent model: chosen on sheet 05, also used by the live building
 # ---------------------------------------------------------------------------
-AGENT_MODELS = {"Offline (scripted, no key)": "offline", "Claude (Anthropic)": "anthropic",
-                "OpenAI": "openai"}
+AGENT_MODELS = {"Offline (scripted, no key)": "offline", "OpenAI": "openai",
+                "Claude (Anthropic)": "anthropic"}
+OPENAI_CHOICES = {"gpt-6.2-sol": "GPT-6.2 Sol: lower cost", "gpt-6.3-astra": "GPT-6.3 Astra: strongest, 4 times the price"}
 AGENT_AUDIT = Path(__file__).parent / "outputs" / "agent_audit_log.jsonl"
-for _key in ("agent_model", "agent_model_name", "agent_authority", "agent_use_cal", "agent_key",
-             "live_auto", "live_speed"):
+for _key in ("agent_model", "agent_model_name", "agent_openai_model", "agent_authority", "agent_use_cal",
+             "agent_key_openai", "agent_key_anthropic", "agent_limit", "live_auto", "live_speed"):
     # A widget on a sheet that is not drawn would forget its value.
     if _key in st.session_state:
         st.session_state[_key] = st.session_state[_key]
@@ -215,7 +217,24 @@ for _key in ("agent_model", "agent_model_name", "agent_authority", "agent_use_ca
 def _agent_model(ss):
     from src.agent.models import make_model
     name = AGENT_MODELS[ss.get("agent_model", next(iter(AGENT_MODELS)))]
-    return make_model(name, ss.get("agent_key") or None, ss.get("agent_model_name") or None)
+    key = (ss.get(f"agent_key_{name}") or "").strip() or None      # each company gets only its own key
+    chosen = ss.get("agent_openai_model" if name == "openai" else "agent_model_name")
+    return make_model(name, key, chosen or None, _ledger(ss), ss.get("agent_limit", 1.0))
+
+
+def _ledger(ss) -> dict:
+    from src.agent.models import new_ledger
+    return ss.setdefault("agent_ledger", new_ledger())
+
+
+def _check_key() -> None:
+    from src.agent.models import explain_error
+    ss = st.session_state
+    try:
+        _agent_model(ss).check()
+        ss["agent_key_result"] = (True, "The key works. You can ask the agent now.")
+    except Exception as exc:  # noqa: BLE001 - shown on the sheet
+        ss["agent_key_result"] = (False, explain_error(exc))
 
 
 if LIVE and st.session_state.get("sheet", LABELS[0]) == LABELS[0]:
@@ -514,8 +533,8 @@ LOCS = _locations(df)
 # A widget on a sheet that is not drawn would forget its value; writing the
 # value back keeps it for the next visit.
 for _key in ("plot_sensor", "how_method2", "how_sensor", "flag_methods",
-             "agent_model", "agent_model_name", "agent_authority", "agent_use_cal",
-             "agent_key", "agent_cats"):
+             "agent_model", "agent_model_name", "agent_openai_model", "agent_authority", "agent_use_cal",
+             "agent_key_openai", "agent_key_anthropic", "agent_limit", "agent_cats"):
     if _key in st.session_state:
         st.session_state[_key] = st.session_state[_key]
 for _key in ("plot_sensor", "how_sensor"):
@@ -1530,24 +1549,24 @@ def _ask_agent(prompt: str) -> None:
 
 
 def _run_agent(ss, ctx: AgentContext, prompt: str) -> None:
+    from src.agent.models import explain_error
     gate = agent_guard.ApprovalGate("defer")
     try:
         model = _agent_model(ss)
     except Exception as exc:  # noqa: BLE001 - missing package or key
         ss["agent_chat"].append({"role": "user", "text": prompt})
         ss["agent_chat"].append({"role": "assistant", "status": "error", "steps": [],
-                                 "text": f"The model could not start: {exc}. Check the package "
-                                         "(pip install anthropic / openai) and the API key, or use "
-                                         "the offline model."})
+                                 "text": f"{explain_error(exc)} The offline model needs no key."})
         return
-    agent = build_agent(ctx, ss.get("agent_authority", "workflow"), MAST["data"])
+    agent = build_agent(ctx, ss.get("agent_authority", "workflow"),
+                        MAST["data"] + (" (synthetic)" if MAST["synthetic"] else ""))
     runner = AgentRunner(model, ctx, gate, audit_path=AGENT_AUDIT)
     with st.spinner("The agent is working…"):
         try:
             res = runner.run(agent, prompt, ss["agent_history"])
             text, status, steps = res.final_output, res.status, res.steps
         except Exception as exc:  # noqa: BLE001 - API errors are shown, not raised
-            text, status, steps = f"The model call failed: {exc}", "error", []
+            text, status, steps = explain_error(exc), "error", []
     ss["agent_chat"].append({"role": "user", "text": prompt})
     ss["agent_chat"].append({"role": "assistant", "text": text, "status": status, "steps": [
         {"Tool": s.tool, "Type": f"{s.kind} / {s.risk} risk", "Outcome": s.outcome,
@@ -1613,7 +1632,7 @@ def sheet_agent() -> None:
             ex_question = (f"Why is {ex_name} flagged on {example['start']:%b %d}?" if ex_name
                            else "Why is a sensor flagged on a given day?")
             if not ss["agent_chat"]:
-                hint = f"For example: *{ex_question}*"
+                hint = f"For example: “{ex_question}”"
                 ui.show(ui.note(f"Start with **Triage all flags**, or type a question. {hint}",
                                 label="Start"))
             for m in ss["agent_chat"]:
@@ -1637,11 +1656,33 @@ def sheet_agent() -> None:
             st.selectbox("Model", list(AGENT_MODELS), key="agent_model",
                          help="The offline model is scripted Python that follows the routine; it "
                               "does not understand language. Claude or OpenAI need an API key.")
-            if AGENT_MODELS[ss.get("agent_model", next(iter(AGENT_MODELS)))] != "offline":
-                st.text_input("API key (kept in this session only)", type="password", key="agent_key",
-                              help="Leave empty to use ANTHROPIC_API_KEY or OPENAI_API_KEY.")
+            _provider = AGENT_MODELS[ss.get("agent_model", next(iter(AGENT_MODELS)))]
+            if _provider == "openai":
+                ss.setdefault("agent_limit", 1.0)
+                if os.getenv("OPENAI_MODEL") in OPENAI_CHOICES:
+                    ss.setdefault("agent_openai_model", os.environ["OPENAI_MODEL"])
+                st.selectbox("OpenAI model", list(OPENAI_CHOICES), format_func=OPENAI_CHOICES.get,
+                             key="agent_openai_model")
+                st.text_input("OpenAI API key (kept in this session only)", type="password",
+                              key="agent_key_openai", help="Leave empty to use OPENAI_API_KEY from your computer.")
+                c_lim, c_chk = st.columns(2, vertical_alignment="bottom")
+                c_lim.number_input("Stop after spending ($)", 0.1, 20.0, step=0.5, key="agent_limit",
+                                   help="Checked before every model call, so the last call can go slightly over.")
+                c_chk.button("Check the key", on_click=_check_key, width="stretch",
+                             help="Makes one tiny call that costs less than a cent.")
+                if ss.get("agent_key_result"):
+                    _ok, _msg = ss.pop("agent_key_result")
+                    (st.success if _ok else st.error)(_msg)
+                _used = _ledger(ss)
+                ui.show(ui.note(f"about **${_used['usd']:.3f}** in {_used['calls']} model calls this session. This is "
+                                "an estimate; the exact bill is on OpenAI's website. Your question and the readings "
+                                "the agent looks up are sent to OpenAI, so use only data you may share.",
+                                label="Used"))
+            elif _provider == "anthropic":
+                st.text_input("Claude API key (kept in this session only)", type="password",
+                              key="agent_key_anthropic", help="Leave empty to use ANTHROPIC_API_KEY.")
                 st.text_input("Model name (optional)", key="agent_model_name",
-                              placeholder="default from ANTHROPIC_MODEL / OPENAI_MODEL")
+                              placeholder="default from ANTHROPIC_MODEL")
             st.radio("Authority level", ["inform", "advise", "workflow"], horizontal=True,
                      key="agent_authority",
                      help="The review paper's scale. Control equipment is not offered: this app "

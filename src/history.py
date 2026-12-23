@@ -26,16 +26,27 @@ def manifest(folder: Path = HISTORY_DIR) -> dict:
     return json.loads((Path(folder) / "manifest.json").read_text(encoding="utf-8"))
 
 
-def read(first=None, last=None, folder: Path = HISTORY_DIR) -> pd.DataFrame:
-    """Readings from day ``first`` to day ``last`` (both included; the whole year when left out)."""
+def month_files(folder: Path = HISTORY_DIR, packed: bool = False) -> dict[str, Path]:
+    """Month -> its file. The plain CSV wins over the packed one: it can hold newer readings.
+    ``packed`` leaves the plain ones out: only the saved year as it was delivered."""
+    out = {}
+    for pattern in ("readings_????-??.csv.gz", *(() if packed else ("readings_????-??.csv",))):
+        for path in sorted(Path(folder).glob(pattern)):
+            out[path.name[9:16]] = path
+    return dict(sorted(out.items()))
+
+
+def read(first=None, last=None, folder: Path = HISTORY_DIR, packed: bool = False) -> pd.DataFrame:
+    """Readings from day ``first`` to day ``last`` (both included; the saved year when left out).
+    Later days are found too once the app has recorded them (``src/record.py``)."""
     m = manifest(folder)
     first = pd.Timestamp(first or m["first_reading"]).normalize()
     last = pd.Timestamp(last or m["last_reading"]).normalize()
     parts = []
-    for f in m["files"]:
-        if pd.Timestamp(f["last_day"]) < first or pd.Timestamp(f["first_day"]) > last:
+    for month, path in month_files(folder, packed).items():
+        if not f"{first:%Y-%m}" <= month <= f"{last:%Y-%m}":
             continue
-        d = pd.read_csv(Path(folder) / f["file"], parse_dates=["timestamp"], keep_default_na=False,
+        d = pd.read_csv(path, parse_dates=["timestamp"], keep_default_na=False,
                         na_values={"value": [""], "setpoint": [""]}, dtype={"floor": str, "zone": str})
         parts.append(d[(d["timestamp"] >= first) & (d["timestamp"] < last + pd.Timedelta(days=1))])
     if not parts:

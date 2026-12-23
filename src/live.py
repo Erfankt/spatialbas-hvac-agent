@@ -24,7 +24,7 @@ another, faster than a real clock; no real building is connected.
 from __future__ import annotations
 
 from collections import OrderedDict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 import pandas as pd
@@ -327,20 +327,35 @@ class LiveRun:
 
     def __init__(self, seed: int = 1, surprises: bool = True):
         self.seed, self.surprises = int(seed), surprises
+        self.first, self._offset = FIRST_READING, 6 * STEPS_PER_HOUR
         self.outdoors = Outdoors(seed)
         self.building = Building(np.random.default_rng([self.seed, 1]))
         self._noise_rng = np.random.default_rng([self.seed, 2])
+        self._begin()
+        first = self._physics(FIRST_READING, 0)
+        self._set_points(list(first))
+        self._noise = np.zeros(len(self.points))
+        self._alloc(HISTORY_DAYS * STEPS_PER_DAY + 14 * STEPS_PER_DAY)
+
+        self._store(first)
+        while self.n < HISTORY_DAYS * STEPS_PER_DAY:
+            self._store(self._physics(self.time(self.n), self.n))
+        self._learn_past()
+        self._plan_day(self.n // STEPS_PER_DAY, first_day=True)
+
+    def _begin(self) -> None:
         self.problems: list[Problem] = []
         self.alarms: "OrderedDict[str, Alarm]" = OrderedDict()
         self.episodes = pd.DataFrame()
         self.calendar = pd.DataFrame(columns=["start", "end", "building", "note"])
         self.topology = topology()
         self.n = 0                                     # readings so far, per point
+        self.review_hours = 1                          # how often recent flags are sorted into alarms
         self._routine_starts: list[tuple[str, pd.Timestamp]] = []
         self._last_triage = -1
 
-        first = self._physics(FIRST_READING, 0)
-        self.points = list(first)
+    def _set_points(self, points: list[str]) -> None:
+        self.points = points
         self.info = {p: point_info(p) for p in self.points}
         self.col = {p: i for i, p in enumerate(self.points)}
         self.scored = [p for p in self.points if self.info[p]["point_class"] == "sensor"]
@@ -348,12 +363,9 @@ class LiveRun:
         self._sigma = np.array([NOISE[self.info[p]["unit"]] for p in self.points])
         self._digits = np.array([3 if self.info[p]["unit"] == "inH2O" else 2 for p in self.points])
         self._positive = np.array([self.info[p]["unit"] in ("cfm", "kW", "psi", "inH2O", "%RH") for p in self.points])
-        self._noise = np.zeros(len(self.points))
-        self._alloc(HISTORY_DAYS * STEPS_PER_DAY + 14 * STEPS_PER_DAY)
 
-        self._store(first)
-        while self.n < HISTORY_DAYS * STEPS_PER_DAY:
-            self._store(self._physics(self.time(self.n), self.n))
+    def _learn_past(self) -> None:
+        """Four weeks are in: learn what is normal. Live time starts here."""
         self.live_from = self.n
         self.forest = ForestBank(len(self.scored), len(preprocessing.CANDIDATE_FEATURES))
         self._learn(all_forests=True)
@@ -363,11 +375,10 @@ class LiveRun:
         # as one from the first live day.
         eps = triage.build_episodes(self.frame(7), None, self.topology).episodes
         self._routine_starts = [(e["equipment"], e["start"]) for _, e in eps.iterrows()] if len(eps) else []
-        self._plan_day(self.n // STEPS_PER_DAY, first_day=True)
 
     # -------------------------------------------------------------- the clock
     def time(self, i: int) -> pd.Timestamp:
-        return FIRST_READING + pd.Timedelta(minutes=STEP_MIN * int(i))
+        return self.first + pd.Timedelta(minutes=STEP_MIN * int(i))
 
     @property
     def now(self) -> pd.Timestamp:
@@ -380,7 +391,7 @@ class LiveRun:
 
     def _day_slot(self, i: int) -> tuple[int, int]:
         """Calendar day (0 = the first Monday) and step within that day."""
-        return divmod(int(i) + 6 * STEPS_PER_HOUR, STEPS_PER_DAY)
+        return divmod(int(i) + self._offset, STEPS_PER_DAY)
 
     def note(self, i: int) -> str:
         """The operations calendar at one step ("" on an ordinary day)."""
@@ -460,7 +471,7 @@ class LiveRun:
 
     # -------------------------------------------------------------- detection
     def _hours(self, idx) -> np.ndarray:
-        base = (FIRST_READING - seasonal._EPOCH) / pd.Timedelta(hours=1)
+        base = (self.first - seasonal._EPOCH) / pd.Timedelta(hours=1)
         return base + np.asarray(idx, dtype=float) / STEPS_PER_HOUR
 
     def _clock_features(self, idx: np.ndarray) -> np.ndarray:
@@ -534,11 +545,15 @@ class LiveRun:
             if slot == 0:                              # midnight: learn from the day that ended
                 self._learn()
                 self._plan_day(day)
-            self._store(self._physics(self.time(self.n), self.n))
+            self._next()
             self._score(self.n - 1)
-            if self.n % STEPS_PER_HOUR == 0:
+            if self.n % (self.review_hours * STEPS_PER_HOUR) == 0:
                 new += self._review()
         return new
+
+    def _next(self) -> None:
+        """The next reading of every point."""
+        self._store(self._physics(self.time(self.n), self.n))
 
     # --------------------------------------------------------------- problems
     def busy(self, equipment: str, a: int, b: int) -> bool:
@@ -595,7 +610,7 @@ class LiveRun:
     # ----------------------------------------------------------------- alarms
     def _review(self) -> list[Alarm]:
         """Group recent flags into episodes, apply the triage rules, keep the alarms."""
-        i, recent = self.n, 2 * STEPS_PER_HOUR
+        i, recent = self.n, (1 + self.review_hours) * STEPS_PER_HOUR
         lo = max(self.live_from, i - recent)
         flagged = any(self.F[c][lo:i].any() for c in FLAGS)
         if not flagged and not any(a.state == "active" for a in self.alarms.values()):
@@ -678,7 +693,8 @@ class LiveRun:
                         and e["start"] <= a.end + pd.Timedelta("2h")
                         and e["end"] >= a.start - pd.Timedelta("1h")), None)
             if hit is None:
-                if pd.isna(e["priority"]) or e["end"] < now - pd.Timedelta("2h"):
+                if pd.isna(e["priority"]) or e["end"] < now - pd.Timedelta(
+                        hours=1 + self.review_hours):
                     continue
                 hit = Alarm(f"A{len(self.alarms) + 1:02d}", e["equipment"], step, e["start"], e["end"],
                             e["category"], None, "", "", e["location"], e["sensor_id"])
@@ -730,8 +746,6 @@ class LiveRun:
         lo = max(0, self.n - int(days * STEPS_PER_DAY))
         idx, m, k = np.arange(lo, self.n), self.n - lo, len(self.points)
         ts = pd.date_range(self.time(lo), periods=m, freq=f"{STEP_MIN}min")
-        note = np.array([self.note(i) for i in idx], dtype=object)
-        occ = np.array([self.is_occupied(i) for i in idx])
         info = [self.info[p] for p in self.points]
 
         def per_point(key):
@@ -743,14 +757,7 @@ class LiveRun:
                "extra_sensor_type": per_point("sensor_type"), "extra_point_class": per_point("point_class"),
                "unit": per_point("unit"), "value": self.V[lo:self.n].T.ravel(),
                "setpoint": self.SP[lo:self.n].T.ravel()}
-        status = np.tile(np.where(occ, "occupied", "unoccupied"), (k, 1)).astype(object)
-        notes = np.tile(note, (k, 1))
-        for j, x in enumerate(info):                   # the event concerns floor 3 and the roof
-            ev = note == "Saturday event on floor 3"
-            if x["floor"] == "3":
-                status[j][ev] = "occupied"
-            elif x["floor"] != "R":
-                notes[j][ev] = ""
+        status, notes = self._labels(idx)
         out["status"], out["extra_operating_note"] = status.ravel(), notes.ravel()
 
         def wide(a, fill):
@@ -775,6 +782,21 @@ class LiveRun:
         df["z_input"] = df["seasonal_resid"].where(df["seasonal_resid"].notna(), df["value"])
         df["if_scored"] = df["if_score"].notna()
         return df
+
+    def _labels(self, idx) -> tuple[np.ndarray, np.ndarray]:
+        """Occupancy and calendar note, points x steps."""
+        k = len(self.points)
+        note = np.array([self.note(i) for i in idx], dtype=object)
+        occ = np.array([self.is_occupied(i) for i in idx])
+        status = np.tile(np.where(occ, "occupied", "unoccupied"), (k, 1)).astype(object)
+        notes = np.tile(note, (k, 1))
+        for j, p in enumerate(self.points):            # the event concerns floor 3 and the roof
+            ev, floor = note == "Saturday event on floor 3", self.info[p]["floor"]
+            if floor == "3":
+                status[j][ev] = "occupied"
+            elif floor != "R":
+                notes[j][ev] = ""
+        return status, notes
 
     def flagged_now(self, steps: int = STEPS_PER_HOUR) -> dict[str, int]:
         """Sensor -> how many of its last ``steps`` readings were flagged."""
@@ -806,7 +828,7 @@ class LiveRun:
         sysm = sysmod.System(self.topology)
         grace, used, rows = 6 * STEPS_PER_HOUR, set(), []
         for p in self.problems:
-            if p.start >= self.n:
+            if p.start >= self.n or p.end < self.live_from:
                 continue                               # planned, not happened yet
             near = sysm.connected(p.equipment)
             same, other = [], []
@@ -831,6 +853,85 @@ class LiveRun:
         standing = [a for a in self.alarms.values() if a.priority is not None and a.aid not in used]
         return dict(rows=rows, happened=len(rows), found=sum(r["result"] == "found" for r in rows),
                     right_kind=sum(r["right_kind"] for r in rows), false_alarms=standing)
+
+
+class RecordRun(LiveRun):
+    """Detection on the saved record (``src/record.py``) instead of an invented clock.
+
+    The four weeks before ``live_from`` are what it learns from; after that,
+    every saved reading is judged once, in order, from earlier readings only.
+    """
+
+    def __init__(self, seed: int, table: pd.DataFrame, live_from: pd.Timestamp):
+        self.seed, self.surprises = int(seed), False
+        self.first = pd.Timestamp(live_from).normalize() - pd.Timedelta(days=HISTORY_DAYS)
+        self._offset = self.first.dayofweek * STEPS_PER_DAY         # day 0 is the Monday of that week
+        self._begin()
+        self._set_points(list(point for point in table["sensor_id"].drop_duplicates()))
+        self._fed: list[tuple] = []
+        self.ST, self.NT = np.empty((0, len(self.points)), object), np.empty((0, len(self.points)), object)
+        self.feed(table[table["timestamp"] >= self.first])
+        steps = HISTORY_DAYS * STEPS_PER_DAY
+        self._alloc(steps + 14 * STEPS_PER_DAY)
+        while self.n < steps:
+            self._next()
+        self._learn_past()
+
+    def feed(self, table: pd.DataFrame) -> int:
+        """Hand over later readings. Returns how many moments are waiting."""
+        at = self.time(self.n + len(self._fed))
+        table = table[table["timestamp"] >= at]
+        if len(table):
+            wide = table.pivot(index="timestamp", columns="sensor_id", values=["value", "setpoint", "status",
+                                                                               "operating_note"])
+            if wide.index[0] != at or (len(wide) > 1 and (np.diff(wide.index.to_numpy())
+                                                          != np.timedelta64(STEP_MIN, "m")).any()):
+                raise ValueError("The saved record has a hole in it.")
+            V, SP = (wide[c][self.points].to_numpy(dtype=float) for c in ("value", "setpoint"))
+            self._fed += list(zip(V, SP))
+            self.ST = np.vstack([self.ST, wide["status"][self.points].to_numpy(dtype=object)])
+            self.NT = np.vstack([self.NT, wide["operating_note"][self.points].to_numpy(dtype=object)])
+        return len(self._fed)
+
+    def _next(self) -> None:
+        if self.n >= len(self.V):
+            self._grow()
+        self.V[self.n], self.SP[self.n] = self._fed.pop(0)
+        self.n += 1
+
+    def _plan_day(self, day: int, first_day: bool = False) -> None:
+        """Nothing is invented here: problems come with the record."""
+
+    def catch_up(self, progress=None) -> list[Alarm]:
+        """Judge all waiting readings. Over a long gap the flags are sorted into
+        alarms every four hours instead of every hour, which is much faster."""
+        new, total, done = [], len(self._fed), 0
+        while self._fed:
+            left = len(self._fed)
+            self.review_hours = 4 if left > 6 * STEPS_PER_HOUR else 1
+            step = min(left, STEPS_PER_HOUR - self.n % STEPS_PER_HOUR)
+            new += self.advance(step)
+            done += step
+            if progress:
+                progress(done / total)
+        self.review_hours = 1
+        if total and self.n % STEPS_PER_HOUR:
+            new += self._review()
+        return new
+
+    def set_answers(self, problems: list, epoch: pd.Timestamp) -> None:
+        """The answer list for ``exam``, in this run's own steps. Detection never reads it."""
+        shift = int((self.first - epoch) / pd.Timedelta(minutes=STEP_MIN))
+        self.problems = [replace(p, start=p.start - shift, end=p.end - shift) for p in problems]
+
+    def note(self, i: int) -> str:
+        return next((x for x in self.NT[i][::-1] if x), "")
+
+    def is_occupied(self, i: int) -> bool:
+        return bool((self.ST[i] == "occupied").any())
+
+    def _labels(self, idx) -> tuple[np.ndarray, np.ndarray]:
+        return self.ST[idx].T.copy(), self.NT[idx].T.copy()
 
 
 def _codes(values: list, repeat: int) -> tuple[np.ndarray, list]:

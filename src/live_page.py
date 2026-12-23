@@ -4,8 +4,13 @@
 clock, the building with its alarms, the alarm list, a closer look at one
 alarm, and the answers when the person asks for them.
 
-The page redraws itself once a second (a Streamlit fragment). The building
-moves only while this sheet is open and not paused.
+Two ways to run it:
+
+* **real time** (``render_record``): the saved record, filled up to the present
+  moment when the page opens and once every 15 minutes after that, and
+* **fast demo** (``render``): an invented clock, 15 minutes or more per second.
+  It redraws once a second, moves only while the sheet is open, and never
+  touches the saved record.
 """
 
 from __future__ import annotations
@@ -19,7 +24,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from . import layout as layout_mod
-from . import live, ui
+from . import live, record, ui
+from . import world as world_mod
 from .simulator import AHUS, ZONES
 
 T = ui.T
@@ -67,6 +73,64 @@ def get_run() -> live.LiveRun:
         ss["live_tick"], ss["live_answers"], ss["live_looks"] = time.monotonic(), False, 0
         ss.pop("live_pick", None)
     return ss["live_run"]
+
+
+LOOK_BACK_DAYS = 7        # real time: how many past days are checked for problems on opening
+
+
+@st.cache_resource(show_spinner=False)
+def _record() -> record.Record:
+    """One record for everybody who has the app open, so nothing is written twice."""
+    return record.Record()
+
+
+@st.cache_resource(show_spinner=False)
+def _judged() -> dict[str, bytes]:
+    return {}
+
+
+def _record_state(day: str, table: pd.DataFrame, seed: int, progress) -> bytes:
+    """The past week, judged once a day. Later readings of the day are added by each session."""
+    kept = _judged()
+    if day in kept:
+        return kept[day]
+    start = pd.Timestamp(day) - pd.Timedelta(days=LOOK_BACK_DAYS)
+    progress(0.05, "Learning what is normal from the four weeks before…")
+    run = live.RecordRun(seed, table, start)
+    run.feed(table)
+    run.catch_up(lambda x: progress(0.2 + 0.8 * x, f"Checking the readings of {run.now:%A, %B %d}…"))
+    kept.clear()                                       # yesterday's is no longer needed
+    kept[day] = pickle.dumps(run)
+    return kept[day]
+
+
+def get_record_run() -> live.RecordRun:
+    """Fill the record up to now and judge what is new."""
+    ss, rec = st.session_state, _record()
+    gap = rec.fill()
+    now = record.site_now().floor(f"{live.STEP_MIN}min")
+    if gap.steps and "record_run" not in ss:
+        ss["record_gap"] = gap                         # shown on the page: what this visit filled in
+    ss["record_trouble"] = gap.problem
+    now = max(now, rec.basepoint)                      # a computer clock before the basepoint
+    if "record_run" not in ss:
+        bar = st.progress(0.0, "Opening the record…")
+        first = now.normalize() - pd.Timedelta(days=LOOK_BACK_DAYS + live.HISTORY_DAYS)
+        ss["record_run"] = pickle.loads(_record_state(f"{now:%Y-%m-%d}", rec.table(first, now), rec.seed,
+                                                      lambda x, text: bar.progress(min(1.0, x), text)))
+        bar.empty()
+        for k in ("live_pick", "live_files"):
+            ss.pop(k, None)
+        ss["live_looks"] = 0
+        ss.setdefault("live_answers", False)
+    run = ss["record_run"]
+    if run.now < now:
+        run.feed(rec.table(run.now + record.STEP, now))
+        for a in run.catch_up():
+            if a.priority is not None and a.priority <= 2 and a.start >= now - pd.Timedelta("6h"):
+                st.toast(f"{a.aid}: {a.label}, {place(a.equipment)}")
+    run.set_answers(rec.problems(), world_mod.EPOCH)
+    return run
 
 
 def _restart(seed: int | None = None) -> None:
@@ -335,6 +399,52 @@ def _save(run) -> None:
         ui.show(ui.note(f"Up to {at:%a %b %d, %H:%M}.", label="Files"))
 
 
+def _answer_request(run, make_model, model_label, audit) -> None:
+    """The person pressed "Ask the agent to look"."""
+    aid = st.session_state.pop("live_ask", None)
+    if aid in run.alarms:
+        with st.spinner("The agent is looking…"):
+            investigate(run, run.alarms[aid], make_model, model_label, audit)
+
+
+def _agent_box(model_label: str, paid: bool) -> None:
+    with st.expander("The agent", expanded=False):
+        st.toggle("The agent looks at the alarm on screen by itself", key="live_auto")
+        ui.show(ui.note(f"Model: **{model_label}**, chosen on sheet 05. " + (
+            f"Every look uses paid API credit; at most {MAX_PAID_LOOKS} automatic looks per building." if paid else
+            "This one is a script that follows fixed steps and is free. It does not understand language."),
+            label="Model"))
+
+
+def _sheet_body(run, model, make_model, model_label, paid, audit,
+                quiet="No alarms yet. The first surprise happens within the first day.") -> None:
+    """Building, alarms, a closer look and the answers: the same in both modes."""
+    with ui.pair("live_a"):
+        left, right = st.columns([7, 5])
+    with left:
+        with ui.card("v01"):
+            ui.show(ui.view_title(0, 1, "The building now", "Imaginary three-floor office · temperatures in °F"))
+            st.plotly_chart(building(run, model), key="live_building", config={"displayModeBar": False})
+            ui.show(ui.note("Red with an alarm number: something may be wrong there. Pale red: look when "
+                            "convenient. Blue dot: flagged in the last hour.", label="Read"))
+    with right:
+        with ui.card("v02"):
+            items, more = _alarm_items(run)
+            ui.show(ui.view_title(0, 2, "Alarms", "What the app noticed on its own · most urgent first"))
+            if items:
+                ui.show(ui.alarm_rows(items))
+                if more:
+                    ui.show(ui.note(f"{more} older alarm(s) not shown.", label="More"))
+                ui.show(ui.note("**Quiet now** means no new flags; the problem may still be there. **Explained** "
+                                "means a later look found a normal reason.", label="Read"))
+            else:
+                ui.show(ui.note(quiet, label="Quiet"))
+    with ui.card("v03"):
+        _closer_look(run, make_model, model_label, paid, audit)
+    with ui.card("v04"):
+        _answers(run)
+
+
 def render(make_model, model_label: str, paid: bool, audit) -> None:
     """Draw sheet 00. ``make_model`` returns the agent's model chosen on sheet 05."""
     ss = st.session_state
@@ -378,11 +488,7 @@ def render(make_model, model_label: str, paid: bool, audit) -> None:
             for a in run.advance(SPEEDS[ss["live_speed"]]):
                 if a.priority is not None and a.priority <= 2:
                     st.toast(f"{a.aid}: {a.label}, {place(a.equipment)}")
-        if ss.get("live_ask"):
-            aid = ss.pop("live_ask")
-            if aid in run.alarms:
-                with st.spinner("The agent is looking…"):
-                    investigate(run, run.alarms[aid], make_model, model_label, audit)
+        _answer_request(run, make_model, model_label, audit)
         active = [a for a in run.alarms.values() if a.state == "active"]
         i = run.n - 1
         days = run.live_steps / live.STEPS_PER_DAY
@@ -397,30 +503,7 @@ def render(make_model, model_label: str, paid: bool, audit) -> None:
             dict(label="Live so far", value=f"{days:.1f}", unit="days",
                  sub=f"{run.live_steps * len(run.points):,} new readings"),
         ]))
-        with ui.pair("live_a"):
-            left, right = st.columns([7, 5])
-        with left:
-            with ui.card("v01"):
-                ui.show(ui.view_title(0, 1, "The building now", "Imaginary three-floor office · temperatures in °F"))
-                st.plotly_chart(building(run, model), key="live_building", config={"displayModeBar": False})
-                ui.show(ui.note("Red with an alarm number: something may be wrong there. Pale red: look when "
-                                "convenient. Blue dot: flagged in the last hour.", label="Read"))
-        with right:
-            with ui.card("v02"):
-                items, more = _alarm_items(run)
-                ui.show(ui.view_title(0, 2, "Alarms", "What the app noticed on its own · most urgent first"))
-                if items:
-                    ui.show(ui.alarm_rows(items))
-                    if more:
-                        ui.show(ui.note(f"{more} older alarm(s) not shown.", label="More"))
-                    ui.show(ui.note("**Quiet now** means no new flags; the problem may still be there. **Explained** "
-                                    "means a later look found a normal reason.", label="Read"))
-                else:
-                    ui.show(ui.note("No alarms yet. The first surprise happens within the first day.", label="Quiet"))
-        with ui.card("v03"):
-            _closer_look(run, make_model, model_label, paid, audit)
-        with ui.card("v04"):
-            _answers(run)
+        _sheet_body(run, model, make_model, model_label, paid, audit)
 
     st.fragment(frame, run_every=1.0 if playing else None)()
 
@@ -432,11 +515,84 @@ def render(make_model, model_label: str, paid: bool, audit) -> None:
             _save(run)
             n = st.number_input("Go to building number", 1, 9999, int(ss["live_seed"]), key="live_goto")
             st.button("Start this building from the beginning", on_click=_restart, args=(int(n),))
-        with st.expander("The agent", expanded=False):
-            st.toggle("The agent looks at the alarm on screen by itself", key="live_auto")
-            ui.show(ui.note(f"Model: **{model_label}**, chosen on sheet 05. " + (
-                f"Every look uses paid API credit; at most {MAX_PAID_LOOKS} automatic looks per building." if paid else
-                "This one is a script that follows fixed steps and is free. It does not understand language."),
-                label="Model"))
+        _agent_box(model_label, paid)
     ui.show(ui.note("Simulated data. No real building is connected, and time runs faster than a real clock. The "
-                    "building waits while you are on another sheet.", label="Synthetic"))
+                    "building waits while you are on another sheet. Nothing here is added to the saved record.",
+                    label="Synthetic"))
+
+
+# ---------------------------------------------------------------------------
+# Real time
+# ---------------------------------------------------------------------------
+def _span(steps: int) -> str:
+    hours = steps / live.STEPS_PER_HOUR
+    return f"{hours / 24:.1f} days" if hours >= 48 else f"{hours:g} hours" if hours != 1 else "1 hour"
+
+
+def _record_box(run: live.RecordRun) -> None:
+    ss, rec = st.session_state, _record()
+    ui.show(ui.view_title(0, 5, "The saved record", "Where the readings are kept"))
+    ui.show(ui.notes([
+        f"**File now growing:** `data/synthetic_history/readings_{run.now:%Y-%m}.csv`. A new month gets a new file.",
+        "**When the app is closed** nothing is written. The next time it opens, it fills in what is missing.",
+        "**Excel:** you can open the file, but close it again without saving. While it is open there, the app "
+        "may have to wait before it can write."]))
+    c1, c2 = st.columns(2, vertical_alignment="bottom")
+    if c1.button("Prepare a download of the last 7 days", width="stretch"):
+        d = rec.table(run.now - pd.Timedelta(days=7) + record.STEP, run.now)
+        ss["record_file"] = (run.now, d.sort_values("timestamp", kind="stable").to_csv(index=False).encode())
+    if ss.get("record_file"):
+        at, data = ss["record_file"]
+        c2.download_button("Readings (CSV)", data, f"building_{at:%Y-%m-%d_%H%M}_last_7_days.csv", "text/csv",
+                           width="stretch")
+
+
+def render_record(make_model, model_label: str, paid: bool, audit) -> None:
+    """Draw sheet 00 in real time."""
+    ss = st.session_state
+    _, _, title, _ = ui.LIVE_SHEET
+    ui.show('<style>[data-stale="true"]{opacity:1 !important;transition:none !important}</style>'
+            + ui.sheet_header(0, title, "The imaginary building on the real clock: one new reading per point every "
+                                        "15 minutes. What was missed while the app was closed is filled in."))
+    if ss.get("live_paid") != paid:             # never carry automatic looks over to a paid model
+        ss["live_paid"], ss["live_auto"] = paid, not paid
+    get_record_run()
+    model = layout_mod.load_layout(layout_mod.SYSTEM_LAYOUT_PATH)
+
+    def frame() -> None:
+        run = get_record_run()
+        _answer_request(run, make_model, model_label, audit)
+        if ss.get("record_trouble"):
+            st.warning(ss["record_trouble"])
+        gap = ss.get("record_gap")
+        if gap:
+            ui.show(ui.note(f"This visit added **{gap.steps:,} reading{'s' if gap.steps != 1 else ''} per point** "
+                            f"({_span(gap.steps)}), from {gap.first:%b %d, %H:%M} to {gap.last:%b %d, %H:%M}"
+                            + (f", to `{'`, `'.join(gap.files)}`." if len(gap.files) in (1, 2) else
+                               f", to {len(gap.files)} monthly files." if gap.files else "."), label="Filled in"))
+        else:
+            ui.show(ui.note("The record was already up to date.", label="Filled in"))
+        active = [a for a in run.alarms.values() if a.state == "active"]
+        i, since = run.n - 1, (run.now - _record().basepoint) / record.STEP + 1
+        note = run.note(i)
+        ui.show(ui.tiles([
+            dict(label="Newest reading", value=f"{run.now:%a %H:%M}",
+                 sub=f"{run.now:%B %d, %Y}. Next at {run.now + record.STEP:%H:%M}"),
+            dict(label="Building is", value="Open" if run.is_occupied(i) else "Closed",
+                 sub=note[:1].upper() + note[1:] or "Ordinary day"),
+            dict(label="Outside", value=f"{_latest(run, 'OAT'):.0f}", unit="°F", sub="Simulated weather"),
+            dict(label="Active alarms", value=str(len(active)),
+                 sub=f"{sum((a.priority or 9) <= 2 for a in active)} need a look soon"),
+            dict(label="Since Dec 23, 2026", value=f"{since / live.STEPS_PER_DAY:.1f}", unit="days",
+                 sub=f"{int(since) * len(run.points):,} readings added to the saved year"),
+        ]))
+        _sheet_body(run, model, make_model, model_label, paid, audit, quiet="Nothing unusual in the last seven days.")
+
+    st.fragment(frame, run_every=20.0)()
+
+    with ui.card("v05"):
+        _record_box(ss["record_run"])
+        _agent_box(model_label, paid)
+    ui.show(ui.note(f"Simulated data; no real building is connected. Times are US Central standard time all year. "
+                    f"Alarms cover the last {LOOK_BACK_DAYS} days. To watch time fly, choose the fast demo on the "
+                    "left.", label="Synthetic"))

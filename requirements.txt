@@ -8,4 +8,4 @@ pytest>=8.0
 # Only for the review agent on sheet 05 with a real LLM (Claude / OpenAI).
 # The offline model needs neither.
 anthropic>=0.40
-openai>=1.50
+openai>=1.66

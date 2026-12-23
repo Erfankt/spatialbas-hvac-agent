@@ -210,7 +210,7 @@ A category is a hypothesis for review, never a diagnosis (proposal §1).
 | **Model** | `src/agent/models.py`: offline scripted model (default, no key), Claude, or an OpenAI model, chosen on the sheet |
 | **Tools: data** | `get_run_summary`, `list_episodes`, `get_episode`, `get_readings`, `compare_neighbors`, `get_calendar`, `explain_method`, `get_triage_rules` (`src/agent/tools.py`) |
 | **Tools: action** | `add_to_review_queue`, `draft_work_request`, `dismiss_episode`, which write only to the app's review queue |
-| **Instructions** | A prompt template (`src/agent/agents.py`) with the routine: summary → episode → neighbors → calendar → action, and the proposal's rule that a flag is not a diagnosis |
+| **Instructions** | A prompt template (`src/agent/agents.py`) in labeled sections: role, authority, how the equipment connects, what counts as evidence, a table of fault candidates, the task, the answer format, limits, stop rules and three invented examples. The facts about the loaded data come last. A flag is never called a diagnosis |
 | **Run loop and exit conditions** | `src/agent/runner.py`: final answer, guardrail tripwire, 14 turns or 3 tool errors |
 | **Single agent first** | One agent. The guide's advice is to split into several agents only when one agent's tools overlap or its instructions get too complex; that point has not been reached. |
 | **Guardrails** | `src/agent/guardrails.py` (next table) |
@@ -250,12 +250,28 @@ in production a small LLM classifier would sit in front of them.
 streamlit run app.py          # open the Agent tab, press "Triage all flags"
 ```
 
-For a real LLM, install the package (`pip install anthropic` or
-`pip install openai`), then choose the model on the sheet and paste a key
-(kept in the session only) or set `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`.
-The live connectors were tested with simulated API replies, not with a real
-key; expect small fixes on the first run. Model names can be set on the
-sheet or with `ANTHROPIC_MODEL` / `OPENAI_MODEL`.
+**With a real OpenAI model:**
+
+1. On sheet 05, under *Agent settings*, choose **OpenAI**.
+2. Paste the API key in the key field. It stays in that browser session. On
+   your own computer you can set `OPENAI_API_KEY` instead and leave it empty.
+3. Press **Check the key**. It makes one tiny call.
+4. Ask about one episode first. The sheet shows the estimated cost, and the
+   agent stops at the spending limit (1 dollar unless you change it).
+
+The model decides what to look up and explains what it finds. The flags, the
+episodes and their categories still come from this app's own code. OpenAI
+receives the instructions, the question and the readings the agent looks up,
+so use only data you may share. Calls go through the Responses API with
+`store=False`. On the live building, automatic looks are off for a paid model
+until you switch them on.
+
+To grade a model against the answer key:
+`python scripts/agent_evals.py --model openai --sample system --limit 1`.
+
+Claude works the same way (`ANTHROPIC_API_KEY`), without the cost estimate and
+the limit. Both connections were tested with simulated replies, not yet with a
+real key.
 
 ### Online version (Streamlit Community Cloud)
 
@@ -264,7 +280,8 @@ local install: entrypoint `app.py`, Python 3.12, `requirements.txt` as is.
 
 - **No API key is stored online.** The offline model works for every
   visitor. Claude or OpenAI work only when a visitor pastes their own key in
-  sheet 05; the key stays in that browser session.
+  sheet 05; the key stays in that browser session. Do not put a key in the
+  app's *Secrets* on Streamlit: every visitor would then spend that credit.
 - **The app is public.** Use only the bundled synthetic sample there. Anything
   uploaded to the online app is processed on Streamlit's servers, so UTSA BAS
   data must not be uploaded to it (proposal §5.5, §11).

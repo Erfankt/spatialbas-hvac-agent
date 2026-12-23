@@ -1,0 +1,79 @@
+sensor_id,what_it_is,equipment,building,floor,zone,sensor_type,point_class,unit
+OAT,"Outdoor air temperature, weather station",WEATHER,SITE,0,OUTDOOR,outdoor_air_temp,sensor,degF
+OA-RH,"Outdoor air humidity, weather station",WEATHER,SITE,0,OUTDOOR,outdoor_air_humidity,sensor,%RH
+HW.HWST,"Hot water temperature leaving the boilers, hot-water plant",HW-PLANT,BLDG-1,1,MECH,hot_water_supply_temp,sensor,degF
+HW.HWRT,"Hot water temperature coming back, hot-water plant",HW-PLANT,BLDG-1,1,MECH,hot_water_return_temp,sensor,degF
+HW.DP,"Pressure difference in the water loop, hot-water plant",HW-PLANT,BLDG-1,1,MECH,loop_differential_pressure,sensor,psi
+BLR-1.Fire,"Firing rate (how hard the boiler works), boiler 1",HW-PLANT,BLDG-1,1,MECH,boiler_firing_rate,command,%
+BLR-2.Fire,"Firing rate (how hard the boiler works), boiler 2",HW-PLANT,BLDG-1,1,MECH,boiler_firing_rate,command,%
+HWP-1.Speed,"Pump speed, hot-water pump",HW-PLANT,BLDG-1,1,MECH,pump_speed,command,%
+CHW.CHWST,"Chilled water temperature leaving the chiller, chilled-water plant",CHW-PLANT,BLDG-1,R,CHILLER,chilled_water_supply_temp,sensor,degF
+CHW.CHWRT,"Chilled water temperature coming back, chilled-water plant",CHW-PLANT,BLDG-1,R,CHILLER,chilled_water_return_temp,sensor,degF
+CHW.DP,"Pressure difference in the water loop, chilled-water plant",CHW-PLANT,BLDG-1,R,CHILLER,loop_differential_pressure,sensor,psi
+CH-1.Power,"Electric power of the chiller, chiller",CHW-PLANT,BLDG-1,R,CHILLER,chiller_power,sensor,kW
+CHWP-1.Speed,"Pump speed, chilled-water pump",CHW-PLANT,BLDG-1,R,CHILLER,pump_speed,command,%
+AHU-1.SAT,"Temperature of the air it supplies, air handler 1, floors 1-2",AHU-1,BLDG-1,R,AHU-1,supply_air_temp,sensor,degF
+AHU-1.MAT,"Temperature of the mixed outdoor and return air, air handler 1, floors 1-2",AHU-1,BLDG-1,R,AHU-1,mixed_air_temp,sensor,degF
+AHU-1.RAT,"Temperature of the air returning from the rooms, air handler 1, floors 1-2",AHU-1,BLDG-1,R,AHU-1,return_air_temp,sensor,degF
+AHU-1.DuctSP,"Air pressure in the supply duct, air handler 1, floors 1-2",AHU-1,BLDG-1,R,AHU-1,duct_static_pressure,sensor,inH2O
+AHU-1.FilterDP,"Pressure drop across the filter (rises as it gets dirty), air handler 1, floors 1-2",AHU-1,BLDG-1,R,AHU-1,filter_differential_pressure,sensor,inH2O
+AHU-1.SF,"Supply fan speed, air handler 1, floors 1-2",AHU-1,BLDG-1,R,AHU-1,supply_fan_speed,command,%
+AHU-1.CHWV,"Cooling valve position, air handler 1, floors 1-2",AHU-1,BLDG-1,R,AHU-1,cooling_valve,command,%
+AHU-1.HWV,"Preheat valve position, air handler 1, floors 1-2",AHU-1,BLDG-1,R,AHU-1,preheat_valve,command,%
+AHU-1.OAD,"Outdoor-air damper position, air handler 1, floors 1-2",AHU-1,BLDG-1,R,AHU-1,outdoor_air_damper,command,%
+AHU-1.SupplyFlow,"Total air it supplies, air handler 1, floors 1-2",AHU-1,BLDG-1,R,AHU-1,supply_airflow,sensor,cfm
+AHU-2.SAT,"Temperature of the air it supplies, air handler 2, floor 3",AHU-2,BLDG-1,R,AHU-2,supply_air_temp,sensor,degF
+AHU-2.MAT,"Temperature of the mixed outdoor and return air, air handler 2, floor 3",AHU-2,BLDG-1,R,AHU-2,mixed_air_temp,sensor,degF
+AHU-2.RAT,"Temperature of the air returning from the rooms, air handler 2, floor 3",AHU-2,BLDG-1,R,AHU-2,return_air_temp,sensor,degF
+AHU-2.DuctSP,"Air pressure in the supply duct, air handler 2, floor 3",AHU-2,BLDG-1,R,AHU-2,duct_static_pressure,sensor,inH2O
+AHU-2.FilterDP,"Pressure drop across the filter (rises as it gets dirty), air handler 2, floor 3",AHU-2,BLDG-1,R,AHU-2,filter_differential_pressure,sensor,inH2O
+AHU-2.SF,"Supply fan speed, air handler 2, floor 3",AHU-2,BLDG-1,R,AHU-2,supply_fan_speed,command,%
+AHU-2.CHWV,"Cooling valve position, air handler 2, floor 3",AHU-2,BLDG-1,R,AHU-2,cooling_valve,command,%
+AHU-2.HWV,"Preheat valve position, air handler 2, floor 3",AHU-2,BLDG-1,R,AHU-2,preheat_valve,command,%
+AHU-2.OAD,"Outdoor-air damper position, air handler 2, floor 3",AHU-2,BLDG-1,R,AHU-2,outdoor_air_damper,command,%
+AHU-2.SupplyFlow,"Total air it supplies, air handler 2, floor 3",AHU-2,BLDG-1,R,AHU-2,supply_airflow,sensor,cfm
+VAV-1-01.ZoneTemp,"Room temperature, lobby (room 1-01, floor 1)",VAV-1-01,BLDG-1,1,1-01,zone_air_temp,sensor,degF
+VAV-1-01.Airflow,"Air flowing into the room, lobby (room 1-01, floor 1)",VAV-1-01,BLDG-1,1,1-01,zone_airflow,sensor,cfm
+VAV-1-01.Damper,"Air damper position, lobby (room 1-01, floor 1)",VAV-1-01,BLDG-1,1,1-01,vav_damper,command,%
+VAV-1-01.Reheat,"Reheat valve position, lobby (room 1-01, floor 1)",VAV-1-01,BLDG-1,1,1-01,reheat_valve,command,%
+VAV-1-01.DAT,"Temperature of the air entering the room, lobby (room 1-01, floor 1)",VAV-1-01,BLDG-1,1,1-01,discharge_air_temp,sensor,degF
+VAV-1-02.ZoneTemp,"Room temperature, open office west (room 1-02, floor 1)",VAV-1-02,BLDG-1,1,1-02,zone_air_temp,sensor,degF
+VAV-1-02.Airflow,"Air flowing into the room, open office west (room 1-02, floor 1)",VAV-1-02,BLDG-1,1,1-02,zone_airflow,sensor,cfm
+VAV-1-02.Damper,"Air damper position, open office west (room 1-02, floor 1)",VAV-1-02,BLDG-1,1,1-02,vav_damper,command,%
+VAV-1-02.Reheat,"Reheat valve position, open office west (room 1-02, floor 1)",VAV-1-02,BLDG-1,1,1-02,reheat_valve,command,%
+VAV-1-02.DAT,"Temperature of the air entering the room, open office west (room 1-02, floor 1)",VAV-1-02,BLDG-1,1,1-02,discharge_air_temp,sensor,degF
+VAV-1-03.ZoneTemp,"Room temperature, training room (room 1-03, floor 1)",VAV-1-03,BLDG-1,1,1-03,zone_air_temp,sensor,degF
+VAV-1-03.Airflow,"Air flowing into the room, training room (room 1-03, floor 1)",VAV-1-03,BLDG-1,1,1-03,zone_airflow,sensor,cfm
+VAV-1-03.Damper,"Air damper position, training room (room 1-03, floor 1)",VAV-1-03,BLDG-1,1,1-03,vav_damper,command,%
+VAV-1-03.Reheat,"Reheat valve position, training room (room 1-03, floor 1)",VAV-1-03,BLDG-1,1,1-03,reheat_valve,command,%
+VAV-1-03.DAT,"Temperature of the air entering the room, training room (room 1-03, floor 1)",VAV-1-03,BLDG-1,1,1-03,discharge_air_temp,sensor,degF
+VAV-2-01.ZoneTemp,"Room temperature, open office south (room 2-01, floor 2)",VAV-2-01,BLDG-1,2,2-01,zone_air_temp,sensor,degF
+VAV-2-01.Airflow,"Air flowing into the room, open office south (room 2-01, floor 2)",VAV-2-01,BLDG-1,2,2-01,zone_airflow,sensor,cfm
+VAV-2-01.Damper,"Air damper position, open office south (room 2-01, floor 2)",VAV-2-01,BLDG-1,2,2-01,vav_damper,command,%
+VAV-2-01.Reheat,"Reheat valve position, open office south (room 2-01, floor 2)",VAV-2-01,BLDG-1,2,2-01,reheat_valve,command,%
+VAV-2-01.DAT,"Temperature of the air entering the room, open office south (room 2-01, floor 2)",VAV-2-01,BLDG-1,2,2-01,discharge_air_temp,sensor,degF
+VAV-2-02.ZoneTemp,"Room temperature, corner office west (room 2-02, floor 2)",VAV-2-02,BLDG-1,2,2-02,zone_air_temp,sensor,degF
+VAV-2-02.Airflow,"Air flowing into the room, corner office west (room 2-02, floor 2)",VAV-2-02,BLDG-1,2,2-02,zone_airflow,sensor,cfm
+VAV-2-02.Damper,"Air damper position, corner office west (room 2-02, floor 2)",VAV-2-02,BLDG-1,2,2-02,vav_damper,command,%
+VAV-2-02.Reheat,"Reheat valve position, corner office west (room 2-02, floor 2)",VAV-2-02,BLDG-1,2,2-02,reheat_valve,command,%
+VAV-2-02.DAT,"Temperature of the air entering the room, corner office west (room 2-02, floor 2)",VAV-2-02,BLDG-1,2,2-02,discharge_air_temp,sensor,degF
+VAV-2-03.ZoneTemp,"Room temperature, conference room (room 2-03, floor 2)",VAV-2-03,BLDG-1,2,2-03,zone_air_temp,sensor,degF
+VAV-2-03.Airflow,"Air flowing into the room, conference room (room 2-03, floor 2)",VAV-2-03,BLDG-1,2,2-03,zone_airflow,sensor,cfm
+VAV-2-03.Damper,"Air damper position, conference room (room 2-03, floor 2)",VAV-2-03,BLDG-1,2,2-03,vav_damper,command,%
+VAV-2-03.Reheat,"Reheat valve position, conference room (room 2-03, floor 2)",VAV-2-03,BLDG-1,2,2-03,reheat_valve,command,%
+VAV-2-03.DAT,"Temperature of the air entering the room, conference room (room 2-03, floor 2)",VAV-2-03,BLDG-1,2,2-03,discharge_air_temp,sensor,degF
+VAV-3-01.ZoneTemp,"Room temperature, open office north (room 3-01, floor 3)",VAV-3-01,BLDG-1,3,3-01,zone_air_temp,sensor,degF
+VAV-3-01.Airflow,"Air flowing into the room, open office north (room 3-01, floor 3)",VAV-3-01,BLDG-1,3,3-01,zone_airflow,sensor,cfm
+VAV-3-01.Damper,"Air damper position, open office north (room 3-01, floor 3)",VAV-3-01,BLDG-1,3,3-01,vav_damper,command,%
+VAV-3-01.Reheat,"Reheat valve position, open office north (room 3-01, floor 3)",VAV-3-01,BLDG-1,3,3-01,reheat_valve,command,%
+VAV-3-01.DAT,"Temperature of the air entering the room, open office north (room 3-01, floor 3)",VAV-3-01,BLDG-1,3,3-01,discharge_air_temp,sensor,degF
+VAV-3-02.ZoneTemp,"Room temperature, open office south (room 3-02, floor 3)",VAV-3-02,BLDG-1,3,3-02,zone_air_temp,sensor,degF
+VAV-3-02.Airflow,"Air flowing into the room, open office south (room 3-02, floor 3)",VAV-3-02,BLDG-1,3,3-02,zone_airflow,sensor,cfm
+VAV-3-02.Damper,"Air damper position, open office south (room 3-02, floor 3)",VAV-3-02,BLDG-1,3,3-02,vav_damper,command,%
+VAV-3-02.Reheat,"Reheat valve position, open office south (room 3-02, floor 3)",VAV-3-02,BLDG-1,3,3-02,reheat_valve,command,%
+VAV-3-02.DAT,"Temperature of the air entering the room, open office south (room 3-02, floor 3)",VAV-3-02,BLDG-1,3,3-02,discharge_air_temp,sensor,degF
+VAV-3-03.ZoneTemp,"Room temperature, server and print room (room 3-03, floor 3)",VAV-3-03,BLDG-1,3,3-03,zone_air_temp,sensor,degF
+VAV-3-03.Airflow,"Air flowing into the room, server and print room (room 3-03, floor 3)",VAV-3-03,BLDG-1,3,3-03,zone_airflow,sensor,cfm
+VAV-3-03.Damper,"Air damper position, server and print room (room 3-03, floor 3)",VAV-3-03,BLDG-1,3,3-03,vav_damper,command,%
+VAV-3-03.Reheat,"Reheat valve position, server and print room (room 3-03, floor 3)",VAV-3-03,BLDG-1,3,3-03,reheat_valve,command,%
+VAV-3-03.DAT,"Temperature of the air entering the room, server and print room (room 3-03, floor 3)",VAV-3-03,BLDG-1,3,3-03,discharge_air_temp,sensor,degF

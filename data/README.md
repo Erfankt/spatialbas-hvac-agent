@@ -1,14 +1,17 @@
 # Data directory
 
 Two bundled samples, both synthetic: **v3, the HVAC system simulation**
-(default in the app) and **v2, the simple temperature sample**.
+(default in the app) and **v2, the simple temperature sample**. Also
+synthetic: **one saved year of the imaginary building** in
+`synthetic_history/`, up to the basepoint of December 23, 2026 (see the
+README in that folder).
 
 **No institutional data is stored in this repository.** Per the project
 proposal (§5.5, §11), UTSA BAS/HVAC data may only be used if access is
 authorized, and must never be committed to version control or shared beyond
 its permitted use. Place any authorized dataset here locally; the
 `.gitignore` excludes everything in `data/` except this README and the
-synthetic sample.
+synthetic data (`sample/` and `synthetic_history/`).
 
 ## Sample v3: HVAC system simulation (default) — SYNTHETIC
 

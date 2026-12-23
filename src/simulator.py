@@ -4,7 +4,9 @@ One set of physics for two uses:
 
 * ``scripts/simulate_hvac_system.py`` runs it for 28 days to write the bundled
   sample (sample v3), and
-* ``src/live.py`` advances it reading by reading for the live building.
+* ``src/live.py`` advances it reading by reading for the live building, and
+* ``src/world.py`` runs it on real dates, through all four seasons
+  (``Building(..., year_round=True)``, see "Year-round operation" below).
 
 Everything here is invented: a generic three-floor office with a hot-water
 plant, a chilled-water plant, two air handlers and nine VAV boxes with
@@ -50,6 +52,13 @@ OCC_START, OCC_END, WARMUP = 6.0, 19.0, 5.0     # weekdays
 COOL_OCC, COOL_UNOCC, HEAT_OCC, HEAT_UNOCC = 74.0, 80.0, 70.0, 62.0
 MIN_FLOW_FRAC = 0.30
 
+# Year-round operation. Only ``Building(..., year_round=True)`` uses these; the
+# bundled sample and the first live building keep the late-winter behavior.
+MAX_LEAD = 4.0                    # optimal start: at most this many hours before people arrive
+WARM_RATE, COOL_RATE = 0.9, 1.0   # degrees F per hour an early start can recover, roughly
+HEAT_FLOW_MAX = 0.8               # share of its design airflow a box may use to warm a cold room
+LATITUDE = 30.0                   # degrees north, for the length of the day
+
 
 @dataclass
 class Faults:
@@ -80,23 +89,99 @@ def solar(facing: str, h: float, oat: float) -> float:
     return 1000 * peak * max(0.0, np.cos((h - center) / 7 * np.pi / 2)) ** 2
 
 
-class Building:
-    """The building's physical state. ``step`` moves it forward 15 minutes."""
+def sun_gains(day_of_year: int, h: float, clear: float = 1.0) -> dict[str, float]:
+    """Solar gain by facing for any day of the year, in Btu/h per 1000 cfm of design flow.
 
-    def __init__(self, rng: np.random.Generator):
+    The day is short in winter and long in summer. Low winter sun reaches far
+    into the south rooms; high summer sun mostly misses them and lands on the
+    east and west sides. ``clear`` is the sky: 1 for clear, about 0.3 for overcast.
+    """
+    decl = np.radians(23.44) * np.sin(2 * np.pi * (day_of_year - 81) / 365.25)
+    length = 24 / np.pi * np.arccos(-np.tan(np.radians(LATITUDE)) * np.tan(decl))
+    noon = 12.5
+    if abs(h - noon) >= length / 2:
+        return dict.fromkeys(("east", "south", "west", "north", "core"), 0.0)
+    summer = (np.sin(decl) / np.sin(np.radians(23.44)) + 1) / 2        # 0 in midwinter, 1 in midsummer
+    peak = {"east": 6.5 + 1.5 * summer, "south": 11.0 - 6.0 * summer, "west": 8.0 - 1.5 * summer,
+            "north": 2.0 + 1.0 * summer, "core": 0.0}
+    center = {"east": noon - 0.26 * length, "south": noon, "west": noon + 0.26 * length, "north": noon,
+              "core": noon}
+    return {k: float(1000 * clear * peak[k] * max(0.0, np.cos((h - center[k]) / (0.6 * length) * np.pi / 2)) ** 2)
+            for k in peak}
+
+
+class Building:
+    """The building's physical state. ``step`` moves it forward 15 minutes.
+
+    **Year-round operation** (``year_round=True``) adds what a building needs
+    outside a mild late winter:
+
+    * *Optimal start.* On a working day the whole building starts up to four
+      hours early, as early as the coldest or warmest room needs to be at its
+      setpoint when people arrive. ``started`` is True during that time.
+    * *Warm-up on return air.* While a closed building is being heated, the air
+      handler recirculates instead of mixing in cold outdoor air, and a box may
+      move more air to a room that is far below its setpoint. The reheat valves
+      also get a slow reset, so a room reaches its setpoint in cold weather.
+    * *Night cooling limit.* A closed building is cooled when a room passes the
+      unoccupied cooling setpoint, the mirror image of the night heating limit.
+    * *Steadier switching.* Free cooling with outdoor air, the boilers and the
+      chiller switch with a little slack around their limits, and a box changes
+      its airflow smoothly at the edges of its dead band. Otherwise a quantity
+      that hovers at a limit would switch back and forth with every reading.
+    """
+
+    def __init__(self, rng: np.random.Generator, year_round: bool = False):
         self.rng = rng
+        self.year_round = year_round
+        self.started = False                                  # optimal start has begun this morning
+        self.night_cool = {a: False for a in AHUS}            # night cooling limit is running
+        self.heat_integ = {z: 0.0 for z in ZONES}             # slow reset of each reheat valve, in %
+        self.free_air = self.hw_on = self.chiller = False     # switches with a little slack (see step)
         self.zt = {z: 68.0 + rng.normal(0, 0.5) for z in ZONES}      # true room temperatures
         self.integ = {z: 0.0 for z in ZONES}
         self.filt = {"AHU-1": 0.70, "AHU-2": 0.62}
         self.hwst = 150.0
 
+    def _year_round_modes(self, h: float, occ: bool, wkday: bool, f: Faults, event: bool,
+                          event_start: bool) -> tuple[dict, dict]:
+        """Which air handlers run, and which of them heat a closed building on return air."""
+        meas = {z: self.zt[z] + f.drift.get(z, 0.0) for z in ZONES}     # what the controllers see
+        if wkday and OCC_START - MAX_LEAD <= h < OCC_START:
+            if not self.started:
+                cold, hot = HEAT_OCC - min(meas.values()), max(meas.values()) - COOL_OCC
+                lead = min(MAX_LEAD, max(cold / WARM_RATE, hot / COOL_RATE)) if max(cold, hot) > 0.5 else 0.0
+                self.started = lead > 0 and h >= OCC_START - lead
+        else:
+            self.started = False
+        on, recirc = {}, {}
+        for a in AHUS:
+            mine = [meas[z] for z in ZONES if ZONES[z][3] == a]
+            low = min(mine) < HEAT_UNOCC + 0.5
+            if max(mine) > COOL_UNOCC + 0.5:                  # on above 80.5, off again below 78.5
+                self.night_cool[a] = True
+            elif max(mine) < COOL_UNOCC - 1.5:
+                self.night_cool[a] = False
+            used = occ or (a == "AHU-2" and event)
+            early = self.started or (a == "AHU-2" and event_start)
+            on[a] = used or early or a in f.override or low or self.night_cool[a]
+            cold, hot = HEAT_OCC - min(mine), max(mine) - COOL_OCC
+            recirc[a] = not used and (low or (early and cold > 0.3 and cold >= hot))
+        return on, recirc
+
     def step(self, ts: pd.Timestamp, oat: float, rh: float, f: Faults = NO_FAULTS,
-             event: bool = False, holiday: bool = False) -> dict[str, tuple[float, float]]:
+             event: bool = False, holiday: bool = False, *, sun: dict | None = None,
+             people: dict | None = None, event_start: bool = False) -> dict[str, tuple[float, float]]:
         """One 15-minute step. Returns point id -> (value, setpoint or NaN),
         before measurement noise.
 
         ``event`` is an occupied event on floor 3 outside normal hours;
         ``holiday`` keeps the building closed on a weekday.
+
+        Year-round runs also pass ``sun`` (solar gain by facing, see
+        ``sun_gains``), ``people`` (zone -> share of the usual number of
+        people today) and ``event_start`` (floor 3 is being prepared for an
+        event that has not begun).
         """
         rng, zt, integ = self.rng, self.zt, self.integ
         out: dict[str, tuple[float, float]] = {}
@@ -107,11 +192,20 @@ class Building:
         h = ts.hour + ts.minute / 60
         occ = occupied(ts) and not holiday
         wkday = ts.dayofweek < 5 and not holiday
-        warmup = wkday and WARMUP <= h < OCC_START and oat < 55
-        night_low = {a: min(zt[z] for z in ZONES if ZONES[z][3] == a) < HEAT_UNOCC + 0.5 for a in AHUS}
-        ahu_on = {a: occ or warmup or a in f.override or night_low[a] for a in AHUS}
-        ahu_on["AHU-2"] = ahu_on["AHU-2"] or event
-        hw_enabled = oat < 68
+        recirc = dict.fromkeys(AHUS, False)
+        free_air = oat < 65                                   # outdoor air is cool enough to cool with
+        if self.year_round:
+            warmup = False
+            ahu_on, recirc = self._year_round_modes(h, occ, wkday, f, event, event_start)
+            self.free_air = oat < 64 or (self.free_air and oat <= 66)
+            self.hw_on = oat < 67 or (self.hw_on and oat <= 69)
+            free_air = self.free_air
+        else:
+            warmup = wkday and WARMUP <= h < OCC_START and oat < 55
+            night_low = {a: min(zt[z] for z in ZONES if ZONES[z][3] == a) < HEAT_UNOCC + 0.5 for a in AHUS}
+            ahu_on = {a: occ or warmup or a in f.override or night_low[a] for a in AHUS}
+            ahu_on["AHU-2"] = ahu_on["AHU-2"] or event
+        hw_enabled = self.hw_on if self.year_round else oat < 68
 
         # ---- plants: setpoints and what they can deliver ------------------
         hwst_sp = float(np.interp(oat, [30, 70], [165, 130]))
@@ -124,26 +218,43 @@ class Building:
         for z, (floor, name, facing, ahu, vmax) in ZONES.items():
             vav = f"VAV-{z}"
             zocc = occ or (event and floor == "3")
-            csp = COOL_OCC if zocc else COOL_UNOCC
-            hsp = HEAT_OCC if (zocc or warmup) else HEAT_UNOCC
+            early = self.started or (event_start and floor == "3")     # year-round: getting ready for people
+            csp = COOL_OCC if (zocc or early) else COOL_UNOCC
+            hsp = HEAT_OCC if (zocc or warmup or early) else HEAT_UNOCC
             meas = zt[z] + f.drift.get(z, 0.0)          # what the controller sees (a drifting sensor lies)
             on = ahu_on[ahu]
             vmin = MIN_FLOW_FRAC * vmax
             if on:
                 if meas > csp - 0.5:                 # cooling: modulate airflow
+                    self.heat_integ[z] = 0.0
                     integ[z] = np.clip(integ[z] + 0.08 * (meas - csp), 0, 1)
-                    frac = np.clip(0.25 * (meas - csp + 1.0) + integ[z], 0, 1)
+                    if self.year_round and meas < csp:   # cool enough: let go quickly, so the room is not over-cooled
+                        integ[z] *= 0.85
+                    frac = np.clip(0.25 * (meas - csp + (0.5 if self.year_round else 1.0)) + integ[z], 0, 1)
                     flow_sp = vmin + frac * (vmax - vmin)
                     reheat = 0.0
                 elif meas < hsp + 0.5:               # heating: min air + reheat
                     integ[z] = 0.0
                     flow_sp = vmin * 1.3
                     reheat = float(np.clip(35 * (hsp + 0.5 - meas), 0, 100))
+                    if self.year_round:
+                        if reheat < 100:             # slow reset; it fades out toward the top of the band
+                            self.heat_integ[z] = float(np.clip(self.heat_integ[z] + 3.0 * (hsp - meas), 0, 60))
+                        reheat = float(np.clip(reheat + self.heat_integ[z] * min(1.0, 2 * (hsp + 0.5 - meas)),
+                                               0, 100))
+                        flow_sp = vmin * (1 + 0.3 * min(1.0, 2 * (hsp + 0.5 - meas)))
+                        # far below setpoint: more warm air, not only warmer air
+                        flow_sp += float(np.clip((hsp - 1.0 - meas) / 2.0, 0, 1)) * (HEAT_FLOW_MAX * vmax - flow_sp)
                 else:
                     integ[z] *= 0.9
+                    self.heat_integ[z] *= 0.9
                     flow_sp, reheat = vmin, 0.0
+                    if self.year_round:              # let go of the extra air little by little
+                        integ[z] *= 0.8 / 0.9
+                        flow_sp = vmin + integ[z] * (vmax - vmin)
             else:
                 integ[z], flow_sp, reheat = 0.0, 0.0, 0.0
+                self.heat_integ[z] = 0.0
             damper = float(np.clip(100 * flow_sp / vmax * 1.05, 0, 100)) if on else 0.0
             flow = flow_sp
             if z in f.damper_closed and on:                 # actuator failed closed
@@ -162,7 +273,7 @@ class Building:
             oad_cmd = 0.0
             if on:
                 oad_cmd = 20.0 if (occ or event) else 0.0
-                if oat < 65 and rat > satsp[a]:           # economizer (mix down to the setpoint)
+                if free_air and rat > satsp[a] and not recirc[a]:   # economizer (mix down to the setpoint)
                     need = (rat - satsp[a]) / max(rat - oat, 1.0)
                     oad_cmd = float(np.clip(100 * need, oad_cmd, 100))
             oad_pos = 100.0 if a in f.oad_open else oad_cmd
@@ -177,7 +288,7 @@ class Building:
                     cap = max(flow, 1) * 1.08 * max(0.0, (hw_avail - mat)) * 0.45
                     hwv = float(np.clip(100 * need / max(cap, 1), 0, 100))
                     sat = mat + min(need, cap) / max(flow * 1.08, 1)
-                elif mat > satsp[a] + 0.5:                     # cooling
+                elif mat > satsp[a] + 0.5 and not recirc[a]:   # cooling
                     need = (mat - satsp[a]) * flow * 1.08
                     cap = flow * 1.08 * max(0.0, mat - chwst_sp) * 0.75
                     chwv = float(np.clip(100 * need / max(cap, 1), 0, 100))
@@ -191,7 +302,8 @@ class Building:
             static_sp = float(np.interp(speed, [30, 100], [0.9, 1.5])) if on else 0.0
             self.filt[a] += 0.00008 * (speed / 100)
             fdp = self.filt[a] * (speed / 100) ** 2 if on else 0.0
-            ahu_out[a] = dict(on=on, flow=flow, rat=rat, oad=oad_cmd, mat=mat, sat=sat, satsp=satsp[a],
+            ahu_out[a] = dict(on=on, flow=flow, rat=rat, oad=oad_cmd, mat=mat, sat=sat,
+                              satsp=np.nan if recirc[a] else satsp[a],   # no supply-air target on return air
                               hwv=hwv, chwv=chwv, speed=speed, static_sp=static_sp, fdp=fdp,
                               cool=max(0.0, (mat - sat) * flow * 1.08),
                               heat=max(0.0, (sat - mat) * flow * 1.08))
@@ -209,9 +321,13 @@ class Building:
                 reheat_load += rh_q
             o["dat"] = dat
             ua = vmax * 0.38                              # Btu/h-F, envelope and infiltration
-            people = (vmax * 4.5 if o["zocc"] else 0.0) * (1.6 if z == "1-03" and occ else 1.0)
+            if people is None:
+                crowd = (vmax * 4.5 if o["zocc"] else 0.0) * (1.6 if z == "1-03" and occ else 1.0)
+            else:
+                crowd = vmax * 4.5 * people.get(z, 1.0) if o["zocc"] else 0.0
             equip = vmax * (4.0 if z == "3-03" else 1.0)  # print/server room runs 24/7
-            q = (ua * (oat - zt[z]) + people + equip + solar(facing, h, oat) * vmax / 1000
+            gain = solar(facing, h, oat) if sun is None else sun[facing]
+            q = (ua * (oat - zt[z]) + crowd + equip + gain * vmax / 1000
                  + o["flow"] * 1.08 * (dat - zt[z]))
             cap_btu_per_f = vmax * 18.0                   # thermal mass
             zt[z] = zt[z] + q * DT_H / cap_btu_per_f + rng.normal(0, 0.03)
@@ -242,6 +358,8 @@ class Building:
 
         tons = cool_load / 12000
         chiller_on = tons > 1.0
+        if self.year_round:
+            chiller_on = self.chiller = tons > 1.2 or (self.chiller and tons >= 0.8)
         chwst = chwst_sp + (0.4 * max(0.0, tons - 35) / 10 if chiller_on else 0.0) if chiller_on else 52.0
         chw_flow = max(60.0, tons * 24 / 10) if chiller_on else 0.0
         chwrt = chwst + (tons * 12000 / max(500 * chw_flow, 1) if chiller_on else 0.5)

@@ -82,6 +82,31 @@ The building waits while another sheet is open; those sheets then show its last
 seven days. The alarm rules were written for a similar simulated building, so
 results here say little about a real one.
 
+## A saved year (`data/synthetic_history/`)
+
+The imaginary building also has a past. One year of its readings is saved, up
+to the **basepoint, December 23, 2026 at 00:00**: 78 points every 15 minutes
+from December 23, 2025, which is 2.7 million readings in 13 monthly files
+(13 MB). It is the building's memory, as a *historian* database is in a real
+building. `data/synthetic_history/README.md` describes it in plain words.
+
+- **Real dates and seasons.** `src/world.py` ties the building to the calendar:
+  mild winters and hot summers (an invented climate), weekends, ten public
+  holidays, Saturday events and filter changes.
+- **A building that works all year.** For this, `src/simulator.py` has a
+  year-round mode: an early start on cold and hot mornings, warm-up on return
+  air, and cooling of a closed building once a room passes 80 °F. The bundled
+  28-day sample does not use it and is unchanged.
+- **Problems with the answers kept apart.** 37 things go wrong during the year.
+  They are listed in `answers/problems.csv`, which the app and the agent never
+  read.
+- **It can be built again.** `python scripts/build_history.py` writes the same
+  files from the building number; `--check` compares them with the code.
+
+The app does not use the saved year yet, and what happens after the basepoint
+is not decided. Each monthly file is in the app's upload format. The alarm
+rules were tuned on the 28-day late-winter sample and not yet for a whole year.
+
 ## What the dashboard does
 
 The app reads like a set of drawings: a title block across the top (data
@@ -426,6 +451,11 @@ spatialbas_hvac_anomaly/
 │   ├── explainers.py          data for the animated method players
 │   ├── explainer_player.html  the step-by-step player (HTML/JS)
 │   ├── pipeline.py            the layered order of the four steps
+│   ├── simulator.py           the imaginary building's physics (and its year-round mode)
+│   ├── live.py                sheet 00: the live building's clock, problems and detection
+│   ├── live_page.py           sheet 00: the page
+│   ├── world.py               the building on real dates: seasons, holidays, problems
+│   ├── history.py             reads the saved year in data/synthetic_history
 │   ├── layout.py              building model: layouts + isometric drawing
 │   ├── isolation_forest.py    per-stream Isolation Forest
 │   ├── evaluation.py          agreement, episodes, sensitivity, labels
@@ -441,8 +471,9 @@ spatialbas_hvac_anomaly/
 ├── scripts/generate_sample_data.py
 ├── scripts/agent_evals.py     grades the agent against the injected anomalies
 ├── scripts/simulate_hvac_system.py   builds the HVAC system sample (v3)
+├── scripts/build_history.py   builds the saved year (data/synthetic_history)
 ├── data/                      see data/README.md (no institutional data!)
-├── tests/                     pytest suite (132 tests)
+├── tests/                     pytest suite (166 tests)
 ├── outputs/                   exports land here (git-ignored)
 └── requirements.txt
 ```

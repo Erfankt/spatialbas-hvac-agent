@@ -23,6 +23,18 @@ data/sample/*
 !data/sample/hvac_system.json
 !data/sample/hvac_system_layout.json
 !data/sample/hvac_system_faults.json
+# Also synthetic: the saved year of the imaginary building (see its README).
+!data/synthetic_history/
+data/synthetic_history/*
+!data/synthetic_history/README.md
+!data/synthetic_history/manifest.json
+!data/synthetic_history/points.csv
+!data/synthetic_history/calendar.csv
+!data/synthetic_history/readings_20??-??.csv.gz
+!data/synthetic_history/answers/
+data/synthetic_history/answers/*
+!data/synthetic_history/answers/problems.csv
+!data/synthetic_history/answers/state_at_basepoint.json
 
 # Streamlit secrets (API keys) - never commit
 .streamlit/secrets.toml

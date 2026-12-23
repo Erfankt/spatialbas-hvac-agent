@@ -122,6 +122,8 @@ REVISIONS = (
                           "at random, and detection uses only the past."),
     ("I", "Dec 23, 2026", "Review agent: new written instructions, OpenAI connection updated, key check, "
                           "cost estimate and spending limit."),
+    ("J", "Dec 23, 2026", "The live building runs on the real clock and keeps a record: it continues the saved year and "
+                          "fills the time the app was closed. The earlier version stays as the fast demo."),
 )
 REV = REVISIONS[-1][0]
 

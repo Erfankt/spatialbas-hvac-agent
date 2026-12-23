@@ -59,9 +59,20 @@ python scripts/agent_evals.py --sample system
 
 ## Sheet 00: the live building
 
-Choose **Live building (simulated)** as the data source (the default). An
-imaginary three-floor office keeps running: every second brings 15 minutes of
-new readings from 78 points, and things break at random. The app has to notice.
+An imaginary three-floor office keeps running, things break at random, and the
+app has to notice. There are two ways to watch it:
+
+- **Live building (real time)**, the default. It follows the real clock: one
+  new reading for each of the 78 points every 15 minutes. The readings are
+  saved in `data/synthetic_history/`, one CSV file per month. When the app was
+  closed, it fills in what is missing the next time it opens (`src/record.py`).
+  Then it checks the last seven days for problems, which takes up to a minute
+  the first time each day.
+- **Fast demo (simulated clock)**. Every second brings 15 minutes or more, on
+  an invented calendar. Problems can be caused by hand. It never touches the
+  saved readings.
+
+In both:
 
 - **It is a simulation.** No real building is connected. "Live" means the
   readings arrive one after another, faster than a real clock.
@@ -78,7 +89,7 @@ new readings from 78 points, and things break at random. The app has to notice.
 - **The agent** looks at the alarm on screen. The scripted agent is free; with a
   paid model, automatic looks are off until you switch them on (at most 20).
 
-The building waits while another sheet is open; those sheets then show its last
+The fast demo waits while another sheet is open. The other sheets show the last
 seven days. The alarm rules were written for a similar simulated building, so
 results here say little about a real one.
 
@@ -98,13 +109,14 @@ building. `data/synthetic_history/README.md` describes it in plain words.
   air, and cooling of a closed building once a room passes 80 °F. The bundled
   28-day sample does not use it and is unchanged.
 - **Problems with the answers kept apart.** 37 things go wrong during the year.
-  They are listed in `answers/problems.csv`, which the app and the agent never
-  read.
+  They are listed in `answers/problems.csv`, which the detection steps and the
+  agent never read.
 - **It can be built again.** `python scripts/build_history.py` writes the same
   files from the building number; `--check` compares them with the code.
 
-The app does not use the saved year yet, and what happens after the basepoint
-is not decided. Each monthly file is in the app's upload format. The alarm
+From the basepoint on the app continues the record in real time (see above):
+it learns from the last four weeks of it. Each monthly file is in the app's
+upload format. The alarm
 rules were tuned on the 28-day late-winter sample and not yet for a whole year.
 
 ## What the dashboard does
@@ -456,6 +468,7 @@ spatialbas_hvac_anomaly/
 │   ├── live_page.py           sheet 00: the page
 │   ├── world.py               the building on real dates: seasons, holidays, problems
 │   ├── history.py             reads the saved year in data/synthetic_history
+│   ├── record.py              continues it up to now: fills gaps, one CSV per month
 │   ├── layout.py              building model: layouts + isometric drawing
 │   ├── isolation_forest.py    per-stream Isolation Forest
 │   ├── evaluation.py          agreement, episodes, sensitivity, labels
@@ -473,7 +486,7 @@ spatialbas_hvac_anomaly/
 ├── scripts/simulate_hvac_system.py   builds the HVAC system sample (v3)
 ├── scripts/build_history.py   builds the saved year (data/synthetic_history)
 ├── data/                      see data/README.md (no institutional data!)
-├── tests/                     pytest suite (166 tests)
+├── tests/                     pytest suite (175 tests)
 ├── outputs/                   exports land here (git-ignored)
 └── requirements.txt
 ```

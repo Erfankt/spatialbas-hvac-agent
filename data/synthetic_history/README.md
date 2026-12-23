@@ -17,7 +17,22 @@ called a *historian*, and this is ours.
 | Building number | 1 (the same number always gives the same year) |
 | Clock | local standard time all year, no daylight saving |
 
-What comes after the basepoint is not decided yet.
+**After the basepoint the app goes on by itself.** Each time it opens in real
+time (*Live building (real time)*), it looks at the last reading, fills in
+everything up to now, and then adds one reading per point every 15 minutes.
+Every month from December 2026 on is a plain `.csv` file that opens in Excel:
+
+- `readings_2026-12.csv` appears the first time the app runs: the packed
+  December file, unpacked, with the new readings at the end. The `.csv.gz`
+  stays beside it as the untouched original.
+- `readings_2027-01.csv`, `readings_2027-02.csv` and so on follow, one a month
+  (about 32 MB each).
+
+Close a file in Excel before the app has to write to it, and do not save it
+there: Excel changes the way dates are written. If that happens, the app tells
+you and leaves the file alone. The new files stay on your computer (git ignores
+them). Online, Streamlit clears them now and then; the app then fills them in
+again from the basepoint, with the same numbers.
 
 ## The files
 
@@ -30,8 +45,10 @@ What comes after the basepoint is not decided yet.
 | `answers/problems.csv` | **the answers:** the 37 things that really went wrong |
 | `answers/state_at_basepoint.json` | the building at the basepoint, so time can go on from there |
 
-The app and its agent must never read `answers/`. It exists so that people can
-check afterwards whether the alarms were right.
+The detection steps and the agent never read `answers/`. It exists so that
+people can check afterwards whether the alarms were right (*Show the answers*).
+The app itself uses the state file to go on from the basepoint, and lists later
+problems in `answers/problems_after_basepoint.csv`.
 
 ## How to open a month
 

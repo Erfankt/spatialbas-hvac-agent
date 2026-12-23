@@ -120,6 +120,8 @@ REVISIONS = (
                           "agent's triage; system model view."),
     ("H", "Dec 22, 2026", "Sheet 00: the live building. Simulated readings arrive one after another, problems happen "
                           "at random, and detection uses only the past."),
+    ("I", "Dec 23, 2026", "Review agent: new written instructions, OpenAI connection updated, key check, "
+                          "cost estimate and spending limit."),
 )
 REV = REVISIONS[-1][0]
 

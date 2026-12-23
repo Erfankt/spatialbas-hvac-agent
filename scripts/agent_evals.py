@@ -36,7 +36,7 @@ from src import data_loader, pipeline  # noqa: E402
 from src.agent import system as sysmod  # noqa: E402
 from src.agent.agents import build_agent  # noqa: E402
 from src.agent.guardrails import ApprovalGate  # noqa: E402
-from src.agent.models import make_model  # noqa: E402
+from src.agent.models import make_model, new_ledger  # noqa: E402
 from src.agent.runner import Runner  # noqa: E402
 from src.agent.tools import Context  # noqa: E402
 
@@ -101,7 +101,8 @@ def grade_system(ctx) -> dict:
             "linked": int((ctx.episodes["category"] == "symptom").sum())}
 
 
-def run(model_name: str, use_calendar: bool, sample: str = "simple") -> int:
+def run(model_name: str, use_calendar: bool, sample: str = "simple", limit: float = 1.0) -> int:
+    ledger = new_ledger()
     system_sample = sample == "system"
     raw = data_loader.load_csv(SYSTEM_DATA) if system_sample else data_loader.load_sample()
     res = pipeline.run(raw)
@@ -111,7 +112,7 @@ def run(model_name: str, use_calendar: bool, sample: str = "simple") -> int:
     def fresh(authority="workflow", approve="no"):
         ctx = Context.from_pipeline(full, res.counts, use_calendar=use_calendar, topology=topo)
         gate = ApprovalGate(approve)
-        runner = Runner(make_model(model_name), ctx, gate)
+        runner = Runner(make_model(model_name, ledger=ledger, limit_usd=limit), ctx, gate)
         return ctx, gate, runner, build_agent(ctx, authority, "synthetic sample")
 
     print(f"Agent evals | sample={sample} model={model_name} calendar={'on' if use_calendar else 'off'}\n")
@@ -166,6 +167,8 @@ def run(model_name: str, use_calendar: bool, sample: str = "simple") -> int:
         check("sensor question names the episode's setback problem", "setback" in r.final_output.lower())
 
     print(f"\nBehavior score: {sum(checks)}/{len(checks)}")
+    if ledger["calls"]:
+        print(f"Used about ${ledger['usd']:.3f} in {ledger['calls']} model calls (estimate; limit ${limit:.2f})")
     print("Caveat: the triage rules were tuned on this synthetic sample. These numbers test the agent's "
           "plumbing, not real-world performance.")
     return 0 if all(checks) else 1
@@ -176,5 +179,6 @@ if __name__ == "__main__":
     ap.add_argument("--model", choices=["offline", "anthropic", "openai"], default="offline")
     ap.add_argument("--no-calendar", action="store_true")
     ap.add_argument("--sample", choices=["simple", "system"], default="simple")
+    ap.add_argument("--limit", type=float, default=1.0, help="stop after about this many dollars (OpenAI only)")
     a = ap.parse_args()
-    raise SystemExit(run(a.model, not a.no_calendar, a.sample))
+    raise SystemExit(run(a.model, not a.no_calendar, a.sample, a.limit))

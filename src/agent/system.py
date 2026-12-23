@@ -248,7 +248,8 @@ def check(sysm: System, equipment: str, start, end, V: pd.DataFrame, S: pd.DataF
             zones = [sysm.point(c, "zone_air_temp") for c in sysm.children(equipment)]
             ztab = V[[z for z in zones if z in V.columns]]
             cold = ztab.min(axis=1) < 63 if len(ztab.columns) else pd.Series(False, index=fan_all.index)
-            after = (fan_all > 1) & (st == "unoccupied") & ~cold
+            hot = ztab.max(axis=1) > 78 if len(ztab.columns) else cold       # and the summer mirror image
+            after = (fan_all > 1) & (st == "unoccupied") & ~cold & ~hot
             run_id = (after != after.shift()).cumsum()
             touching = run_id[w][after[w]].unique()
             if len(touching):
@@ -259,7 +260,7 @@ def check(sysm: System, equipment: str, start, end, V: pd.DataFrame, S: pd.DataF
                                        f"supply fan running at about {fan_all[run.index].median():.0f} % for "
                                        f"{hrs:.1f} h ({run.index.min():%a %b %d %H:%M} to {run.index.max():%a %H:%M}) "
                                        "while the building is unoccupied, with no event in the calendar and no "
-                                       "night low-limit call (manual override or schedule error)",
+                                       "night heating or cooling call (manual override or schedule error)",
                                        until=run.index.max()))
 
     if "hot-water" in kind:

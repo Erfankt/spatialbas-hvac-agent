@@ -16,6 +16,7 @@ Two ways to run it:
 from __future__ import annotations
 
 import pickle
+import sys
 import time
 
 import numpy as np
@@ -57,8 +58,13 @@ def target_name(target: str) -> str:
 # ---------------------------------------------------------------------------
 # State
 # ---------------------------------------------------------------------------
+def _version() -> float:
+    """Changes when the app's files change, so nothing kept from an older version is used."""
+    return getattr(sys.modules[__package__], "loaded_stamp", 0.0)
+
+
 @st.cache_data(show_spinner=False, max_entries=6)
-def _first_state(seed: int, revision: int = 1) -> bytes:
+def _first_state(seed: int, version: float) -> bytes:
     """The learned starting point of a run. Kept, so restarting is instant."""
     return pickle.dumps(live.LiveRun(seed))
 
@@ -69,7 +75,7 @@ def get_run() -> live.LiveRun:
     if "live_run" not in ss:
         with st.spinner("Starting the building: four normal weeks are simulated so the app can learn what "
                         "normal looks like. This takes about 10 seconds."):
-            ss["live_run"] = pickle.loads(_first_state(int(ss["live_seed"])))
+            ss["live_run"] = pickle.loads(_first_state(int(ss["live_seed"]), _version()))
         ss["live_tick"], ss["live_answers"], ss["live_looks"] = time.monotonic(), False, 0
         ss.pop("live_pick", None)
     return ss["live_run"]
@@ -79,19 +85,23 @@ LOOK_BACK_DAYS = 7        # real time: how many past days are checked for proble
 
 
 @st.cache_resource(show_spinner=False)
-def _record() -> record.Record:
-    """One record for everybody who has the app open, so nothing is written twice."""
+def _shared_record(version: float) -> record.Record:
     return record.Record()
 
 
+def _record() -> record.Record:
+    """One record for everybody who has the app open, so nothing is written twice."""
+    return _shared_record(_version())
+
+
 @st.cache_resource(show_spinner=False)
-def _judged() -> dict[str, bytes]:
+def _judged(version: float) -> dict[str, bytes]:
     return {}
 
 
 def _record_state(day: str, table: pd.DataFrame, seed: int, progress) -> bytes:
     """The past week, judged once a day. Later readings of the day are added by each session."""
-    kept = _judged()
+    kept = _judged(_version())
     if day in kept:
         return kept[day]
     start = pd.Timestamp(day) - pd.Timedelta(days=LOOK_BACK_DAYS)

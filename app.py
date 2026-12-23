@@ -13,12 +13,24 @@ from __future__ import annotations
 import inspect
 import io
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+
+# An update can replace the files while the app keeps running (Streamlit Cloud
+# does this). Python would go on using the old modules, so drop them when a file
+# in src/ has changed.
+_stamp = max(p.stat().st_mtime for p in (Path(__file__).parent / "src").rglob("*.py"))
+if "src" in sys.modules and getattr(sys.modules["src"], "loaded_stamp", None) != _stamp:
+    for _name in [m for m in sys.modules if m == "src" or m.startswith("src.")]:
+        del sys.modules[_name]
+import src  # noqa: E402
+
+src.loaded_stamp = _stamp
 
 from src import data_loader, explain, preprocessing, validation
 from src import diagram, explainers, ui

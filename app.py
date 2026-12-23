@@ -161,17 +161,22 @@ if (st.get_option("theme.primaryColor") or "").upper() != T["cobalt"]:
                        "project folder (`streamlit run app.py`) so "
                        "`.streamlit/config.toml` is found.")
 ui.show(ui.side_label("Data source"), st.sidebar)
-LIVE_SOURCE = "Live building (simulated)"
+RECORD_SOURCE = "Live building (real time)"
+LIVE_SOURCE = "Fast demo (simulated clock)"
 SYSTEM_SAMPLE = "HVAC system simulation (bundled)"
 SIMPLE_SAMPLE = "Simple temperature sample (bundled)"
 source = st.sidebar.radio(
     "Data source",
-    [LIVE_SOURCE, SYSTEM_SAMPLE, SIMPLE_SAMPLE, "Upload CSV"],
+    [RECORD_SOURCE, LIVE_SOURCE, SYSTEM_SAMPLE, SIMPLE_SAMPLE, "Upload CSV"],
     label_visibility="collapsed",
 )
 SAMPLE_KEY = "system" if source == SYSTEM_SAMPLE else "simple"
-LIVE = source == LIVE_SOURCE
-if LIVE:
+LIVE = source in (RECORD_SOURCE, LIVE_SOURCE)
+if source == RECORD_SOURCE:
+    st.sidebar.caption("An imaginary three-floor office on the real clock: one new "
+                       "reading per point every 15 minutes, saved in the app's "
+                       "folder. Simulated, not a real building.")
+elif source == LIVE_SOURCE:
     st.sidebar.caption("An imaginary three-floor office that keeps running: "
                        "new readings arrive every second and problems happen "
                        "at random. Simulated, not a real building.")
@@ -240,7 +245,8 @@ def _check_key() -> None:
 if LIVE and st.session_state.get("sheet", LABELS[0]) == LABELS[0]:
     # Sheet 00 runs on its own clock. The batch analysis below is skipped, so
     # the page can redraw every second.
-    MAST.update(data=f"Live building {st.session_state.get('live_seed', 1)}", synthetic=True, period="Live",
+    MAST.update(data="Live building" if source == RECORD_SOURCE else
+                f"Fast demo, building {st.session_state.get('live_seed', 1)}", synthetic=True, period="Live",
                 sensors="48 of 48")
     if LAZY:
         live_tab = st.tabs(LABELS, key="sheet", on_change="rerun")[0]
@@ -249,8 +255,8 @@ if LIVE and st.session_state.get("sheet", LABELS[0]) == LABELS[0]:
     fill_masthead(0)
     _choice = st.session_state.get("agent_model", next(iter(AGENT_MODELS)))
     with live_tab:
-        live_page.render(lambda: _agent_model(st.session_state), _choice,
-                         AGENT_MODELS[_choice] != "offline", AGENT_AUDIT)
+        (live_page.render_record if source == RECORD_SOURCE else live_page.render)(
+            lambda: _agent_model(st.session_state), _choice, AGENT_MODELS[_choice] != "offline", AGENT_AUDIT)
     st.stop()
 
 file_bytes = None
@@ -291,11 +297,18 @@ if source == "Upload CSV":
     mapping_items = tuple(sorted((k, v) for k, v in mapping.items() if v))
 
 if LIVE:
-    LIVE_RUN = live_page.get_run()
-    MAST["data"], MAST["synthetic"] = f"Live building {LIVE_RUN.seed}", True
-    st.sidebar.caption(f"Waiting at **{LIVE_RUN.now:%a %b %d, %H:%M}**. These "
-                       "sheets show its last seven days; go back to sheet 00 "
-                       "to let it run.")
+    MAST["synthetic"] = True
+    if source == RECORD_SOURCE:
+        LIVE_RUN = live_page.get_record_run()
+        MAST["data"] = "Live building"
+        st.sidebar.caption(f"Newest reading: **{LIVE_RUN.now:%a %b %d, %H:%M}**. "
+                           "These sheets show the last seven days of the record.")
+    else:
+        LIVE_RUN = live_page.get_run()
+        MAST["data"] = f"Fast demo, building {LIVE_RUN.seed}"
+        st.sidebar.caption(f"Waiting at **{LIVE_RUN.now:%a %b %d, %H:%M}**. These "
+                           "sheets show its last seven days; go back to sheet 00 "
+                           "to let it run.")
 elif source != "Upload CSV":
     MAST["data"] = "HVAC system sample" if source == SYSTEM_SAMPLE else "Sample dataset"
     MAST["synthetic"] = True
@@ -1236,7 +1249,7 @@ def load_building_model():
     else a schematic from the building/floor/zone names, else None."""
     all_ids = raw["sensor_id"].astype(str).unique()
     bim = None
-    lay_path = (layout_mod.SYSTEM_LAYOUT_PATH if source in (SYSTEM_SAMPLE, LIVE_SOURCE)
+    lay_path = (layout_mod.SYSTEM_LAYOUT_PATH if LIVE or source == SYSTEM_SAMPLE
                 else layout_mod.SAMPLE_LAYOUT_PATH)
     if is_sample and lay_path.exists():
         bim = layout_mod.load_layout(lay_path)
@@ -1539,7 +1552,7 @@ def _agent_context(ss) -> AgentContext:
         extra["end"] = pd.to_datetime(extra["end"].fillna(extra["start"]))
         extra["building"] = extra["building"].fillna("ALL").replace("", "ALL")
     cal = pd.concat([base, extra[CAL_COLS]], ignore_index=True) if len(extra) else base
-    topo = agent_system.load_topology() if source in (SYSTEM_SAMPLE, LIVE_SOURCE) else None
+    topo = agent_system.load_topology() if LIVE or source == SYSTEM_SAMPLE else None
     eps, cal = cached_triage(vis, cal, topo)
     return AgentContext(vis, eps, cal, result["counts"], ss["agent_queue"], ss["agent_dismissed"], topo)
 

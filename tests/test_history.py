@@ -145,8 +145,7 @@ def test_saved_year_ends_at_the_basepoint(manifest):
 
 def test_saved_files_are_whole(manifest):
     for f in manifest["files"]:
-        with gzip.open(history.HISTORY_DIR / f["file"], "rb") as fh:
-            data = fh.read()
+        data = history.saved_csv(f)
         assert _sha(data) == f["csv_sha256"], f["file"]
         assert data.count(b"\n") - 1 == f["readings"], f["file"]
     for name, sha in manifest["other_files"].items():

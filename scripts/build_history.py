@@ -36,6 +36,7 @@ import pandas as pd
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from src import history  # noqa: E402
 from src import world as W  # noqa: E402
 from src.simulator import AHUS, STEP_MIN, ZONES  # noqa: E402
 
@@ -146,8 +147,7 @@ def check(out: Path = OUT) -> list[str]:
     world, logs = simulate()
     wrong = []
     for (month, data), f in zip(months(logs).items(), manifest["files"]):
-        with gzip.open(out / f["file"], "rb") as fh:
-            saved = fh.read()
+        saved = history.saved_csv(f, out)
         if not (_sha(data) == f["csv_sha256"] == _sha(saved)):
             wrong.append(f["file"])
     if _sha(csv_bytes(W.answers(world))) != manifest["other_files"]["answers/problems.csv"]:

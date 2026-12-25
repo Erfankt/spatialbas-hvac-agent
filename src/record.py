@@ -10,7 +10,12 @@ It looks at the last line of the newest file, creates what is missing, one
 reading per point every 15 minutes, and adds it at the end. A new month gets a
 new file, ``readings_YYYY-MM.csv``. These are plain CSV files. December 2026
 comes from the repository as ``.csv.gz``; it is unpacked to ``.csv`` the first
-time, and the packed original stays as it was.
+time.
+
+Two places write readings, and they never share a file. Once a day GitHub runs
+``scripts/save_readings.py``, which adds to the files in the repository. The app
+keeps its own working copy in ``data/live_record/`` (``Record(RUNTIME_DIR,
+source=HISTORY_DIR)``) and takes over whatever the daily save has added.
 
 Earlier lines are never changed. If the app was cut off while writing, the
 unfinished last moment is removed and written again.
@@ -38,6 +43,7 @@ from .history import HISTORY_DIR, month_files, read
 from .simulator import STEP_MIN
 
 STEP = pd.Timedelta(minutes=STEP_MIN)
+RUNTIME_DIR = HISTORY_DIR.parent / "live_record"   # the app's working copy, not in git
 SITE_CLOCK = timezone(timedelta(hours=-6))       # US Central standard time, all year
 HEADER = (",".join(W.COLUMNS) + "\n").encode()
 _LINE = re.compile(rb"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d),")
@@ -102,8 +108,10 @@ def _end_of(path: Path) -> tuple[pd.Timestamp | None, int]:
 class Record:
     """The files in one folder, and the building that continues them."""
 
-    def __init__(self, folder: Path = HISTORY_DIR):
+    def __init__(self, folder: Path = HISTORY_DIR, source: Path | None = None):
         self.folder, self.lock = Path(folder), threading.RLock()
+        self.source = None if source is None else Path(source)
+        self._take()
         state = json.loads((self.folder / "answers" / "state_at_basepoint.json").read_text(encoding="utf-8"))
         self.world = W.World.from_state(state)
         self.basepoint = W.date_of(self.world.day)
@@ -112,6 +120,25 @@ class Record:
         self._unsaved = pd.DataFrame(columns=W.COLUMNS)
 
     # ------------------------------------------------------------- the files
+    def _take(self) -> None:
+        """Copy from ``source`` what the working folder lacks. A longer month file holds later readings."""
+        if self.source is None:
+            return
+        mine = month_files(self.folder)
+        wanted = [self.source / "manifest.json", self.source / "answers" / "state_at_basepoint.json"]
+        wanted = [p for p in wanted if not (self.folder / p.relative_to(self.source)).exists()]
+        for month, path in month_files(self.source).items():
+            have = mine.get(month)
+            if have is None or (path.suffix == ".csv"
+                                and (have.suffix == ".gz" or have.stat().st_size < path.stat().st_size)):
+                wanted.append(path)
+        for path in wanted:
+            out = self.folder / path.relative_to(self.source)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            part = out.with_name(out.name + ".part")
+            part.write_bytes(path.read_bytes())
+            os.replace(part, out)
+
     def _unpack(self, month: str) -> Path:
         """readings_YYYY-MM.csv.gz -> .csv, sorted by time so that new lines belong at the end."""
         packed, plain = self.folder / f"readings_{month}.csv.gz", self.folder / f"readings_{month}.csv"
@@ -172,6 +199,7 @@ class Record:
         with self.lock:
             now = pd.Timestamp(site_now() if now is None else now).floor(STEP)
             try:
+                self._take()
                 last = self.last_saved()
             except (RecordChanged, OSError) as exc:
                 last, trouble = self.basepoint - STEP, self._explain(exc)
@@ -206,7 +234,8 @@ class Record:
             if len(self._unsaved):
                 edge = self._unsaved["timestamp"].iloc[0]
                 # From the basepoint on nothing could be saved: do not trust the plain file at all.
-                old = [read(first, edge - STEP, self.folder, packed=edge <= self.basepoint)] if first < edge else []
+                old = [read(first, edge - STEP, self.folder,
+                            packed=edge <= self.basepoint and any(self.folder.glob("readings_2026-12.csv.gz")))] if first < edge else []
                 d = pd.concat([*(x[x["timestamp"] < edge] for x in old), self._unsaved], ignore_index=True)
             else:
                 d = read(first, last, self.folder)

@@ -1,0 +1,36 @@
+# Once a day GitHub adds the imaginary building's new readings to this month's CSV file
+# in data/synthetic_history/. SYNTHETIC data. It needs no secret of ours: it uses the
+# short-lived token GitHub gives every run. "Run workflow" on the Actions tab saves at once.
+name: Save readings
+
+on:
+  schedule:
+    - cron: "23 6 * * *"        # 06:23 UTC = 00:23 in the building (US Central standard time)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: save-readings
+
+jobs:
+  save:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - run: python scripts/save_readings.py
+      - name: Commit the new readings
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -u data/synthetic_history
+          git add -f data/synthetic_history/readings_????-??.csv
+          git diff --cached --quiet && exit 0
+          git commit -m "Save readings ($(date -u +%F))"
+          git pull --rebase
+          git push

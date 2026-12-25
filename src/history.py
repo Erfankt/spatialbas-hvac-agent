@@ -14,6 +14,7 @@ SYNTHETIC data. ``answers()`` is for grading only: never pass it to the agent.
 
 from __future__ import annotations
 
+import gzip
 import json
 from pathlib import Path
 
@@ -52,6 +53,21 @@ def read(first=None, last=None, folder: Path = HISTORY_DIR, packed: bool = False
     if not parts:
         raise ValueError(f"No saved readings between {first:%Y-%m-%d} and {last:%Y-%m-%d}.")
     return pd.concat(parts, ignore_index=True)
+
+
+def saved_csv(entry: dict, folder: Path = HISTORY_DIR) -> bytes:
+    """One file of the saved year (an entry of ``manifest()["files"]``), as it was delivered.
+    Once readings have been added to December 2026 it is a plain CSV, sorted by time: the saved
+    lines are picked out of it and put back in their first order, point by point."""
+    path = Path(folder) / entry["file"]
+    if path.exists():
+        with gzip.open(path, "rb") as fh:
+            return fh.read()
+    d = pd.read_csv(path.with_suffix(""), dtype=str, keep_default_na=False)
+    d = d[d["timestamp"] < manifest(folder)["basepoint"]]
+    order = {p: i for i, p in enumerate(points(folder)["sensor_id"])}
+    d = d.iloc[d["sensor_id"].map(order).argsort(kind="stable")]
+    return d.to_csv(index=False, lineterminator="\n").encode("utf-8")
 
 
 def points(folder: Path = HISTORY_DIR) -> pd.DataFrame:

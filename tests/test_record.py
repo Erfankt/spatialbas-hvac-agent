@@ -1,6 +1,9 @@
 """The growing record (src/record.py): gaps are filled, old lines stay, nothing is written twice."""
 
+import gzip
+import importlib.util
 import shutil
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -16,8 +19,10 @@ T = pd.Timestamp
 def folder(tmp_path):
     out = tmp_path / "history"
     (out / "answers").mkdir(parents=True)
-    for name in ("manifest.json", "readings_2026-11.csv.gz", "readings_2026-12.csv.gz", "answers/state_at_basepoint.json"):
+    for name in ("manifest.json", "answers/state_at_basepoint.json"):
         shutil.copy(history.HISTORY_DIR / name, out / name)
+    for entry in history.manifest()["files"][-2:]:          # November and December as delivered,
+        (out / entry["file"]).write_bytes(gzip.compress(history.saved_csv(entry), mtime=0))  # whatever the repo holds now
     return out
 
 
@@ -50,8 +55,7 @@ def test_many_small_steps_give_the_same_files_as_one_big_one(folder, tmp_path):
     for name in names:
         assert (folder / name).read_bytes() == (other / name).read_bytes()
         assert (folder / name).read_bytes().startswith(record.HEADER)
-    assert (folder / "readings_2026-12.csv.gz").read_bytes() == \
-        (history.HISTORY_DIR / "readings_2026-12.csv.gz").read_bytes()                   # the original stays
+    assert (folder / "readings_2026-12.csv.gz").exists()                                # the original stays
 
 
 @pytest.mark.parametrize("cut", [1, 40, 5000, 12000])
@@ -111,3 +115,31 @@ def test_detection_follows_the_record_and_uses_only_the_past(folder):
     assert first["problem"].kind == "boiler_failure" and first["result"] == "found"
     listed = pd.read_csv(folder / "answers" / "problems_after_basepoint.csv")
     assert "boiler_failure" in set(listed["kind"]) and (pd.to_datetime(listed["start"]) <= whole.now).all()
+
+
+def test_the_app_takes_over_what_the_daily_save_added(folder, tmp_path):
+    save = _script("save_readings").save
+    work = tmp_path / "work"
+    app = record.Record(work, source=folder)
+    assert not app.fill(T("2026-12-23 05:00")).problem and not (folder / "readings_2026-12.csv").exists()
+    assert not save(folder, T("2026-12-25 00:15")).problem                      # GitHub, two days later
+    assert [p.name for p in folder.glob("readings_2026-12*")] == ["readings_2026-12.csv"]   # one file
+    saved = (folder / "readings_2026-12.csv").read_bytes()
+    gap = app.fill(T("2026-12-25 01:00"))
+    assert (gap.first, gap.steps) == (T("2026-12-25 00:30"), 3)                 # only what GitHub had not
+    assert (work / "readings_2026-12.csv").read_bytes().startswith(saved)
+    assert (folder / "readings_2026-12.csv").read_bytes() == saved              # the app never writes there
+    entry = history.manifest()["files"][-1]
+    assert history.saved_csv(entry, _with_points(folder)) == history.saved_csv(entry)
+
+
+def _with_points(folder):
+    shutil.copy(history.HISTORY_DIR / "points.csv", folder / "points.csv")
+    return folder
+
+
+def _script(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).resolve().parents[1] / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module

@@ -17,28 +17,28 @@ called a *historian*, and this is ours.
 | Building number | 1 (the same number always gives the same year) |
 | Clock | local standard time all year, no daylight saving |
 
-**After the basepoint the app goes on by itself.** Each time it opens in real
-time (*Live building (real time)*), it looks at the last reading, fills in
-everything up to now, and then adds one reading per point every 15 minutes.
-Every month from December 2026 on is a plain `.csv` file that opens in Excel:
+**After the basepoint the record goes on by itself.**
 
-- `readings_2026-12.csv` appears the first time the app runs: the packed
-  December file, unpacked, with the new readings at the end. The `.csv.gz`
-  stays beside it as the untouched original.
-- `readings_2027-01.csv`, `readings_2027-02.csv` and so on follow, one a month
-  (about 32 MB each).
+- **Once a day GitHub adds the new readings** to the month's file here and
+  commits it (`.github/workflows/save-readings.yml`, which runs
+  `scripts/save_readings.py` just after midnight, building time). Nobody's
+  computer has to be on. A run that GitHub skips is made up by the next one.
+- Every month from December 2026 on is one plain `.csv` file:
+  `readings_2026-12.csv` (the saved December with the new readings at the end),
+  `readings_2027-01.csv` and so on (about 32 MB a month).
+- **The app** (*Live building (real time)*) keeps its own working copy in
+  `data/live_record/`, takes over what was saved here, and calculates the
+  readings since then while it is open. The numbers are the same either way.
 
-Close a file in Excel before the app has to write to it, and do not save it
-there: Excel changes the way dates are written. If that happens, the app tells
-you and leaves the file alone. The new files stay on your computer (git ignores
-them). Online, Streamlit clears them now and then; the app then fills them in
-again from the basepoint, with the same numbers.
+To look at a month in Excel, download the file. GitHub is too small a window
+for a file of this size.
 
 ## The files
 
 | File | What it holds |
 |---|---|
-| `readings_2025-12.csv.gz` to `readings_2026-12.csv.gz` | the readings, one file per month |
+| `readings_2025-12.csv.gz` to `readings_2026-11.csv.gz` | the saved year, one packed file per month |
+| `readings_2026-12.csv` and later | December 2026 onwards, plain CSV, growing once a day (`.csv.gz` until the first daily save) |
 | `points.csv` | the 78 points in plain words |
 | `calendar.csv` | days the building was closed, Saturday events, filter changes, cold fronts and warm spells |
 | `manifest.json` | what is in this folder, with a checksum for every file |

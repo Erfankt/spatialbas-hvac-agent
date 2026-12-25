@@ -86,7 +86,7 @@ LOOK_BACK_DAYS = 7        # real time: how many past days are checked for proble
 
 @st.cache_resource(show_spinner=False)
 def _shared_record(version: float) -> record.Record:
-    return record.Record()
+    return record.Record(record.RUNTIME_DIR, source=record.HISTORY_DIR)
 
 
 def _record() -> record.Record:
@@ -543,10 +543,11 @@ def _record_box(run: live.RecordRun) -> None:
     ss, rec = st.session_state, _record()
     ui.show(ui.view_title(0, 5, "The saved record", "Where the readings are kept"))
     ui.show(ui.notes([
-        f"**File now growing:** `data/synthetic_history/readings_{run.now:%Y-%m}.csv`. A new month gets a new file.",
-        "**When the app is closed** nothing is written. The next time it opens, it fills in what is missing.",
-        "**Excel:** you can open the file, but close it again without saving. While it is open there, the app "
-        "may have to wait before it can write."]))
+        f"**Kept on GitHub:** once a day GitHub adds the new readings to "
+        f"`data/synthetic_history/readings_{run.now:%Y-%m}.csv`. A new month gets a new file.",
+        "**On this page:** the newest readings are calculated while the page is open, so they can be ahead "
+        "of GitHub by up to a day.",
+        "**Excel:** download a copy to look at it. Changing the copy changes nothing in the app."]))
     c1, c2 = st.columns(2, vertical_alignment="bottom")
     if c1.button("Prepare a download of the last 7 days", width="stretch"):
         d = rec.table(run.now - pd.Timedelta(days=7) + record.STEP, run.now)
